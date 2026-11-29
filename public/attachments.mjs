@@ -26,10 +26,10 @@ export const downloadAttachment = (request, id) => request(filePath(id), {
   responseKind: 'blob', timeoutMs: DOWNLOAD_TIMEOUT_MS,
 });
 
-export async function flushAttachments(queue, request, online) {
+export async function flushAttachments(queue, request, online, { hasRecord = () => true } = {}) {
   for (const { meta, recordId, file, error } of await queue.list()) {
     if (!online()) break;
-    if (error) continue;
+    if (error || !hasRecord(recordId)) continue;
     try {
       let status = await request(collectionPath(recordId), {
         method: 'POST',
@@ -46,7 +46,7 @@ export async function flushAttachments(queue, request, online) {
       }
       if (!online()) break;
       if (!status.completed) status = await request(base + '/complete', { method: 'POST' });
-      if (status.completed) await queue.remove(meta.id);
+      if (status.completed && online()) await queue.remove(meta.id);
     } catch (cause) {
       if (!(cause instanceof SyncError) || cause.retryable || cause.status === 401) throw cause;
       await queue.markError(meta.id, cause.message, cause.code);

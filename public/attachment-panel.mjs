@@ -17,6 +17,7 @@ export function createAttachmentPanel({ onQueued, onSessionEnded }) {
   let loading = 0;
   let submitting = false;
   let message = '';
+  let uploadStatus = '';
   let listKey = '';
 
   function setStatus(value) {
@@ -41,7 +42,8 @@ export function createAttachmentPanel({ onQueued, onSessionEnded }) {
       list.replaceChildren(...rows);
       if (previous) rows.find((row) => row.lastChild.dataset.fileId === previous)?.lastChild.focus();
     }
-    setStatus(message || (!remote.length && !pending.length ? 'No attachments yet.' : ''));
+    const uploadMessage = connected && pending.some(({ error }) => !error) ? uploadStatus : '';
+    setStatus(message || uploadMessage || (!remote.length && !pending.length ? 'No attachments yet.' : ''));
   }
 
   function item(file, detail, action, run) {
@@ -163,6 +165,7 @@ export function createAttachmentPanel({ onQueued, onSessionEnded }) {
   return {
     select(context, recordId, online) {
       const changed = selection.context !== context || selection.recordId !== recordId;
+      if (selection.context !== context) uploadStatus = '';
       connected = online;
       if (changed) {
         selection = { context, recordId };
@@ -174,6 +177,10 @@ export function createAttachmentPanel({ onQueued, onSessionEnded }) {
       }
       render();
       if (changed) void refresh();
+    },
+    setUploadStatus(value) {
+      uploadStatus = value;
+      render();
     },
     refresh,
   };

@@ -1,6 +1,6 @@
 # ADR 004 · Resumable attachments
 
-**Status** Implemented in SQLite and PostgreSQL. The live PostgreSQL integration run is pending.
+**Status** Implemented and verified against SQLite and PostgreSQL 18.
 
 ## Upload protocol
 
@@ -10,6 +10,10 @@
 4. The server verifies size and SHA-256 over the committed bytes before making the attachment visible. Completion can be retried. Only complete attachments are listed or downloadable.
 
 Incomplete uploads expire after 24 hours and are reclaimed when a new upload starts for that account. The local queue still holds the original file and can restart it. Download responses use an attachment disposition and generic binary content type.
+
+## Browser scheduling
+
+The browser starts one upload pass per active workspace after record sync has verified the server history. Uploads wait until the parent record is present in the device's synced state. Record sync can proceed while a chunk request is in flight. If the next record sync detects divergent history, the client stops starting new upload requests. Transient upload failures leave the file in IndexedDB for the next successful record sync pass.
 
 ## Storage choice
 

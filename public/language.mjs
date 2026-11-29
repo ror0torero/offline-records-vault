@@ -1,4 +1,6 @@
 const hindi = {
+  "Uploading attachments.": "अटैचमेंट अपलोड हो रहे हैं।",
+  "Upload interrupted. The file stays on this device and will retry.": "अपलोड रुक गया। फ़ाइल इस डिवाइस पर रहेगी और अपलोड अपने आप फिर से शुरू होगा।",
   "Language": "भाषा",
   "Records Vault": "रिकॉर्ड वॉल्ट",
   "Skip to records": "रिकॉर्ड पर जाएँ",

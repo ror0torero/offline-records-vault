@@ -48,3 +48,43 @@ test('the browser upload client resumes after a committed chunk response is lost
   assert.equal(requests.filter((path) => path.endsWith('/chunks/1')).length, 1);
   assert.deepEqual(store.attachments.download(entry.meta.id).bytes, bytes);
 });
+
+test('a queued upload waits for the synced parent and a live completion acknowledgement', async () => {
+  const entry = await describeAttachment(seedRecordId, new File(['queued'], 'pending.txt'));
+  let entries = [entry];
+  const queue = {
+    list: async () => entries,
+    remove: async (id) => { entries = entries.filter(({ meta }) => meta.id !== id); },
+    markError: async () => assert.fail('The file must remain retryable.'),
+  };
+  const requests = [];
+  let hasRecord = false;
+  let online = true;
+  let published = false;
+  async function request(path, options) {
+    requests.push(path);
+    if (path.endsWith('/chunks/0')) return { received: entry.meta.size, chunkBytes: CHUNK_BYTES };
+    if (path.endsWith('/complete')) {
+      published = true;
+      online = false;
+      return { completed: true };
+    }
+    assert.equal(options.method, 'POST');
+    return published ? { completed: true } : { received: 0, chunkBytes: CHUNK_BYTES };
+  }
+  const flush = () => flushAttachments(queue, request, () => online, { hasRecord: () => hasRecord });
+
+  await flush();
+  assert.deepEqual(requests, []);
+  assert.deepEqual(entries, [entry]);
+
+  hasRecord = true;
+  await flush();
+  assert.equal(requests.length, 3);
+  assert.deepEqual(entries, [entry]);
+
+  online = true;
+  await flush();
+  assert.equal(requests.length, 4);
+  assert.deepEqual(entries, []);
+});

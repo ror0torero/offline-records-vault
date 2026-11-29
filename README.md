@@ -36,6 +36,8 @@ Select a record and choose **Load recent versions** while connected. Expand a ve
 
 The client resumes from the server's next committed byte offset after an interruption. It keeps its file until the server confirms completion. Published files can be downloaded online and are included in database snapshots. See [ADR 004](docs/adr-004-resumable-attachments.md) for quotas, integrity checks, and expiry.
 
+Record edits can sync while a file is uploading. The attachment panel shows when uploads are active or interrupted. After a temporary upload failure, the browser tries again on the next successful record sync. **Sync now** can start that check immediately.
+
 ## Architecture
 
 ```mermaid
@@ -127,6 +129,8 @@ The PostgreSQL suite requires `VAULT_TEST_DATABASE_URL` pointing to a **disposab
 Run `npm ci`, then `npx playwright install chromium` and `npm run test:browser`. Set `VAULT_BROWSER_CHANNEL=msedge` to use an installed Microsoft Edge. To exercise the private browser flow against PostgreSQL, set `VAULT_BROWSER_DATABASE_URL` to a **disposable empty database**. The browser tests cover offline reload, conflicting edits, version recovery, Hindi at a 320-pixel viewport, and account switching.
 
 The keyboard test exercises the skip link, visible focus, record editing and saving, version history, and manual sync. The slow-network test verifies a 640 KiB attachment byte for byte in Chromium with 256 Kibit/s upload, 512 Kibit/s download, and 300 ms of emulated latency. Both the first upload chunk and the download must take more than eight seconds. The client gives upload chunks 15 seconds and downloads six minutes while ordinary API requests retain an eight-second deadline.
+
+A separate browser test holds a chunk request open, checks that an unrelated record edit reaches the database, then interrupts the request. It retries the upload and verifies the downloaded bytes.
 
 Automated tests for attachments check the browser client's upload protocol, a lost acknowledgment after a committed chunk, server restart, content verification, cross-account isolation, and SQLite restore. Browser shell tests verify that both entry points serve their module graphs and that the demo service worker covers the public modules.
 

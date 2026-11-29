@@ -111,6 +111,8 @@ async function openWorkspace(session) {
     profile: openDeviceStore(key),
     controller,
     request: session ? sessionRequest(session.id, controller.signal) : undefined,
+    historyVerified: false,
+    uploading: false,
   };
   active = context;
   const initial = await context.profile.read();
@@ -320,6 +322,7 @@ async function runSync() {
   const context = active;
   if (!context) return;
   clearTimeout(nextSync);
+  if (!isOnline()) context.historyVerified = false;
   if (running || !isOnline()) {
     renderConnection();
     return;
@@ -331,13 +334,14 @@ async function runSync() {
     const canSync = () => active === context && isOnline();
     const request = context.request ?? fetchJson;
     await synchronize(context.profile, { isOnline: canSync, request });
-    if (canSync()) await flushAttachments(context.profile.uploads, request, canSync);
     if (active === context) {
+      context.historyVerified = canSync();
       retry = 0;
       showError();
     }
   } catch (error) {
     if (active !== context) return;
+    context.historyVerified = false;
     if (privateMode && error instanceof SyncError && error.status === 401) {
       lock('The session ended or changed. Saved edits stay on this device.');
     } else if (error instanceof SyncError && !error.retryable) {
@@ -359,13 +363,41 @@ async function finishSync(context, delay) {
     if (active === context) state = current;
   } catch {
     if (active === context) showError('This browser could not open the vault’s local storage.');
+    context.historyVerified = false;
     delay = null;
   }
   if (active !== context) return;
   running = false;
   render();
-  void attachmentPanel.refresh();
+  if (context.historyVerified && !context.uploading) void runUploads(context);
+  else void attachmentPanel.refresh();
   if (isOnline() && delay !== null) nextSync = setTimeout(() => void runSync(), delay);
+}
+
+async function runUploads(context) {
+  const canUpload = () => active === context && context.historyVerified && isOnline();
+  if (!canUpload()) return;
+  context.uploading = true;
+  attachmentPanel.setUploadStatus('Uploading attachments.');
+  let interrupted = false;
+  try {
+    await flushAttachments(context.profile.uploads, context.request ?? fetchJson, canUpload, {
+      hasRecord: (id) => Object.hasOwn(state.records, id),
+    });
+  } catch (error) {
+    if (active !== context) return;
+    if (privateMode && error instanceof SyncError && error.status === 401) {
+      lock('The session ended or changed. Saved edits stay on this device.');
+    } else {
+      interrupted = canUpload();
+    }
+  } finally {
+    context.uploading = false;
+    if (active === context) {
+      attachmentPanel.setUploadStatus(interrupted ? 'Upload interrupted. The file stays on this device and will retry.' : '');
+      void attachmentPanel.refresh();
+    }
+  }
 }
 
 $('offline').addEventListener('click', () => {

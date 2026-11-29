@@ -62,6 +62,7 @@ test('two offline devices preserve edits, resume an attachment after reload, and
       .getByRole('button', { name: /Keep notes version/ }).click();
     await expect(note(page)).toHaveValue('Keep the paper copy');
     await expect(status(page)).toContainText('Up to date');
+    await expect(page.getByRole('button', { name: 'Download Warranty proof.txt' })).toBeVisible();
     await second.getByRole('button', { name: 'Sync now' }).click();
     await expect(note(second)).toHaveValue('Keep the paper copy');
     const [download] = await Promise.all([
@@ -186,6 +187,49 @@ test('attachment upload and download complete at 256 Kibit/s up and 512 Kibit/s 
     expect(Date.now() - receivedAt).toBeGreaterThan(8_000);
     expect(hash(await readFile(await download.path()))).toBe(hash(contents));
   } finally {
+    await stop(server);
+    store.close();
+  }
+});
+
+test('a stalled attachment leaves record sync available and can retry without losing its bytes', async ({ page }) => {
+  const store = openStore(':memory:', { seed: true });
+  const server = createVaultServer(store);
+  const firstChunk = Promise.withResolvers();
+  const interruptChunk = Promise.withResolvers();
+  try {
+    const origin = await serve(server);
+    await page.goto(origin);
+    await expect(status(page)).toContainText('Up to date');
+    await page.route('**/api/attachments/*/chunks/0', async (route) => {
+      firstChunk.resolve();
+      await interruptChunk.promise;
+      await route.abort('failed');
+    }, { times: 1 });
+
+    const contents = Buffer.from('A queued file that survives an interrupted request.');
+    await page.getByLabel(/Choose a file/).setInputFiles({ name: 'Pending.txt', mimeType: 'text/plain', buffer: contents });
+    await page.getByRole('button', { name: 'Add attachment' }).click();
+    await firstChunk.promise;
+    const edited = 'This edit syncs while the first upload attempt is stalled.';
+    await note(page).fill(edited);
+    await page.getByRole('button', { name: 'Save record' }).click();
+    await expect.poll(() => store.pull(0).events.some(({ record }) =>
+      record.fields.notes.some(({ value }) => value === edited)), { timeout: 5_000 }).toBe(true);
+
+    const uploadStatus = page.locator('#attachment-status');
+    await expect(uploadStatus).toHaveText('Uploading attachments.');
+    interruptChunk.resolve();
+    await expect(uploadStatus).toHaveText('Upload interrupted. The file stays on this device and will retry.');
+    await expect(status(page)).toContainText('Up to date');
+    await page.getByRole('button', { name: 'Sync now' }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Download Pending.txt' }).click(),
+    ]);
+    expect(hash(await readFile(await download.path()))).toBe(hash(contents));
+  } finally {
+    interruptChunk.resolve();
     await stop(server);
     store.close();
   }
