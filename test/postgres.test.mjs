@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { credentialDigest } from '../src/authorization.mjs';
+import { emptyDigest, nextDigest } from '../src/sync-digest.mjs';
 import { createPostgresStore, issueDevice, migrate, openPostgresPool, revokeDevice } from '../src/postgres-store.mjs';
 
 const connectionString = process.env.VAULT_TEST_DATABASE_URL;
@@ -56,11 +57,21 @@ test('PostgreSQL commits cursors in order and isolates accounts, receipts, and d
   };
   const first = await a.write(create);
   assert.equal(first.sequence, 1);
-  assert.deepEqual(await b.pull(0), { events: [], cursor: 0, more: false });
+  assert.deepEqual(await b.pull(0), { events: [], cursor: 0, cursorDigest: emptyDigest, more: false });
   assert.deepEqual(await b.history(create.recordId), []);
   assert.equal((await b.write({
     ...create, changes: { ...create.changes, notes: { observed: [], value: 'Different account' } },
   })).sequence, 1);
+  const bytes = Buffer.from('PostgreSQL resume');
+  const file = { id: randomUUID(), name: 'resume.txt', size: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex') };
+  assert.equal((await a.attachments.start(create.recordId, file)).received, 0);
+  await a.attachments.put(file.id, 0, bytes);
+  assert.equal((await a.attachments.start(create.recordId, file)).received, bytes.length);
+  assert.equal((await a.attachments.finish(file.id)).completed, true);
+  assert.deepEqual((await a.attachments.download(file.id)).bytes, bytes);
+  assert.deepEqual(await b.attachments.list(create.recordId), []);
+  await assert.rejects(b.attachments.download(file.id), { code: 'attachment_not_found' });
 
   const makeEdit = (index) => ({
     id: randomUUID(), recordId: create.recordId, kind: 'edit',
@@ -87,7 +98,9 @@ test('PostgreSQL commits cursors in order and isolates accounts, receipts, and d
   const invalid = makeEdit('invalid');
   invalid.changes.notes.observed = [randomUUID()];
   await assert.rejects(a.write(invalid), { code: 'unknown_version' });
-  assert.deepEqual(await a.pull(33), { events: [], cursor: 33, more: false });
+  assert.deepEqual(await a.pull(33), { events: [], cursor: 33, cursorDigest: (await a.pull(32)).cursorDigest, more: false });
+  await assert.rejects(a.pull(33, emptyDigest), { code: 'history_diverged' });
+  await assert.rejects(a.write(makeEdit('mismatch'), { cursor: 33, digest: emptyDigest }), { code: 'history_diverged' });
   await assert.rejects(b.pull(2), { code: 'cursor_ahead' });
 
   await pool.query("UPDATE vault.devices SET created_at = now() - interval '2 days', expires_at = now() - interval '1 day' WHERE id = $1", [deviceB]);
@@ -114,11 +127,20 @@ test('migration upgrades the previous PostgreSQL schema without changing existin
   const original = await readFile(new URL('../db/001_initial.up.sql', import.meta.url), 'utf8');
   await pool.query(original);
   const accountId = randomUUID();
+  const recordId = randomUUID();
+  const operationId = randomUUID();
+  const fingerprint = createHash('sha256').update('legacy operation').digest('hex');
   await pool.query('INSERT INTO vault.accounts (id) VALUES ($1)', [accountId]);
+  await pool.query("INSERT INTO vault.records (account_id, id, snapshot) VALUES ($1, $2, '{}')", [accountId, recordId]);
+  await pool.query(`INSERT INTO vault.changes (account_id, seq, operation_id, record_id, fingerprint, operation, snapshot)
+    VALUES ($1, 1, $2, $3, $4, '{}', '{}')`, [accountId, operationId, recordId, fingerprint]);
+  await pool.query('UPDATE vault.accounts SET head = 1 WHERE id = $1', [accountId]);
   const store = createPostgresStore(pool);
   await assert.rejects(store.ready(), { code: '42P01' });
   assert.equal(await migrate(pool, 'up'), true);
   await store.ready();
-  assert.deepEqual(await store.forAccount(accountId).pull(0), { events: [], cursor: 0, more: false });
+  const feed = await store.forAccount(accountId).pull(0);
+  assert.equal(feed.events[0].operationId, operationId);
+  assert.equal(feed.cursorDigest, nextDigest(emptyDigest, fingerprint));
   assert.equal(await migrate(pool, 'down'), true);
 });

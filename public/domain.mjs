@@ -8,6 +8,14 @@ export function distinctValues(record, field) {
   return [...new Set(valuesFor(record, field).map(({ value }) => value))];
 }
 
+export function historicalChange(current, historical, field) {
+  if (!current || current.id !== historical.id || !fields.includes(field)) return null;
+  const before = distinctValues(historical, field);
+  const now = distinctValues(current, field);
+  if (before.length !== 1 || now.length !== 1 || before[0] === now[0]) return null;
+  return { observed: valuesFor(current, field).map(({ id }) => id), value: before[0] };
+}
+
 // An edit supersedes only values the author had observed. Concurrent values survive.
 export function applyOperation(record, operation) {
   const next = {

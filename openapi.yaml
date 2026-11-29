@@ -1,11 +1,20 @@
 openapi: 3.1.0
 info:
   title: Offline Records Vault
-  version: 0.3.0
+  version: 0.6.0
   description: Loopback-only API. PostgreSQL mode requires a provisioned device credential or a bound browser session on data routes. SQLite mode serves sample data without credentials.
 servers:
   - url: http://127.0.0.1:4173
 paths:
+  /metrics:
+    get:
+      summary: Read aggregate local process metrics
+      responses:
+        '200':
+          description: Prometheus text exposition containing HTTP duration histograms by operation and status class
+          content:
+            text/plain:
+              schema: { type: string }
   /health:
     get:
       summary: Process liveness
@@ -35,6 +44,10 @@ paths:
           in: query
           description: Last observed change sequence, or 0 for a fresh device
           schema: { type: integer, minimum: 0, maximum: 9007199254740991, default: 0 }
+        - name: digest
+          in: query
+          description: The previous page's cursor digest. A mismatch pauses sync.
+          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
       responses:
         '200':
           description: Up to 100 committed changes
@@ -42,26 +55,28 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [events, cursor, more]
+                required: [events, cursor, cursorDigest, more]
                 properties:
                   cursor: { type: integer, minimum: 0 }
+                  cursorDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
                   more: { type: boolean }
                   events:
                     type: array
                     maxItems: 100
                     items:
                       type: object
-                      required: [sequence, operationId, record]
+                      required: [sequence, operationId, digest, record]
                       properties:
                         sequence: { type: integer, minimum: 1 }
                         operationId: { type: string, format: uuid }
+                        digest: { type: string, pattern: '^[a-f0-9]{64}$' }
                         record: { $ref: '#/components/schemas/Record' }
         '400':
           $ref: '#/components/responses/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '409':
-          description: The cursor lies ahead of the server's history
+          description: The cursor lies ahead of server history or its digest does not match
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -76,6 +91,14 @@ paths:
           description: Same UUID as the operation id. Identical replays return the original receipt.
           required: true
           schema: { type: string, format: uuid }
+        - name: X-Vault-Cursor
+          in: header
+          description: The last observed change sequence. Send with X-Vault-Digest.
+          schema: { type: integer, minimum: 0 }
+        - name: X-Vault-Digest
+          in: header
+          description: The digest for the last observed sequence. Send with X-Vault-Cursor.
+          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
       requestBody:
         required: true
         content:
@@ -177,7 +200,116 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Error'
+  /api/records/{recordId}/attachments:
+    parameters:
+      - in: path
+        name: recordId
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: List verified attachments on a record
+      security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
+      responses:
+        '200':
+          description: Published attachments ordered by creation and ID
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Attachment' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Start or resume an upload
+      description: Use the same ID and declaration to resume at the returned byte offset. Incomplete uploads expire after 24 hours.
+      security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AttachmentDeclaration' }
+      responses:
+        '200':
+          $ref: '#/components/responses/Attachment'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/attachments/{attachmentId}/chunks/{index}:
+    parameters:
+      - $ref: '#/components/parameters/AttachmentId'
+      - in: path
+        name: index
+        required: true
+        schema: { type: integer, minimum: 0, maximum: 31 }
+    put:
+      summary: Store one 256 KiB chunk or the remaining bytes
+      description: The client sends chunks in order. Repeating identical bytes at an already committed index succeeds.
+      security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          $ref: '#/components/responses/Attachment'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+  /api/attachments/{attachmentId}/complete:
+    parameters:
+      - $ref: '#/components/parameters/AttachmentId'
+    post:
+      summary: Verify and publish the immutable attachment
+      security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
+      responses:
+        '200':
+          $ref: '#/components/responses/Attachment'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/attachments/{attachmentId}:
+    parameters:
+      - $ref: '#/components/parameters/AttachmentId'
+    get:
+      summary: Download a verified attachment
+      security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
+      responses:
+        '200':
+          description: Verified file bytes
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Discard an incomplete upload
+      description: Replaying this request succeeds. Published attachments are immutable.
+      security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
+      responses:
+        '200':
+          description: Discard acknowledged
 components:
+  parameters:
+    AttachmentId:
+      in: path
+      name: attachmentId
+      required: true
+      schema: { type: string, format: uuid }
   securitySchemes:
     deviceCredential:
       type: http
@@ -193,6 +325,11 @@ components:
       name: X-Vault-Session
       description: Opaque session identifier returned by the browser session endpoint.
   responses:
+    Attachment:
+      description: Verified attachment or resumable upload status
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Attachment' }
     Session:
       description: The public metadata of the browser session
       content:
@@ -219,6 +356,27 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    AttachmentDeclaration:
+      type: object
+      additionalProperties: false
+      required: [id, name, size, sha256]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 160 }
+        size: { type: integer, minimum: 0, maximum: 8388608 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+    Attachment:
+      type: object
+      required: [id, recordId, name, size, sha256, received, completed, chunkBytes]
+      properties:
+        id: { type: string, format: uuid }
+        recordId: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 160 }
+        size: { type: integer, minimum: 0, maximum: 8388608 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        received: { type: integer, minimum: 0, maximum: 8388608 }
+        completed: { type: boolean }
+        chunkBytes: { type: integer, const: 262144 }
     Error:
       type: object
       required: [code, message]

@@ -11,6 +11,16 @@ jobs:
         with:
           node-version: '24'
       - run: npm test
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --wait --wait-timeout 90
+      - run: |
+          curl --fail --silent http://127.0.0.1:4173/ready
+          curl --fail --silent 'http://127.0.0.1:4173/api/sync?after=0' | grep 'Device warranty'
+      - if: always()
+        run: docker compose down --volumes
   postgres:
     runs-on: ubuntu-latest
     services:

@@ -7,6 +7,9 @@ import { openStore } from './store.mjs';
 import { readDevice } from './authorization.mjs';
 import { endBrowserSession, getBrowserSession, startBrowserSession } from './browser-session.mjs';
 import { RequestError, isUuid, validateCursor, validateOperation } from './validation.mjs';
+import { CHUNK_BYTES, validateAttachment } from './attachments.mjs';
+import { createMetrics, requestOperation } from './metrics.mjs';
+import { validateDigest } from './sync-digest.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -15,6 +18,10 @@ const assets = new Map([
   ['/domain.mjs', ['domain.mjs', 'text/javascript; charset=utf-8']],
   ['/sync.mjs', ['sync.mjs', 'text/javascript; charset=utf-8']],
   ['/session.mjs', ['session.mjs', 'text/javascript; charset=utf-8']],
+  ['/attachments.mjs', ['attachments.mjs', 'text/javascript; charset=utf-8']],
+  ['/attachment-panel.mjs', ['attachment-panel.mjs', 'text/javascript; charset=utf-8']],
+  ['/history.mjs', ['history.mjs', 'text/javascript; charset=utf-8']],
+  ['/language.mjs', ['language.mjs', 'text/javascript; charset=utf-8']],
   ['/device-store.mjs', ['device-store.mjs', 'text/javascript; charset=utf-8']],
   ['/sw.mjs', ['sw.mjs', 'text/javascript; charset=utf-8']],
 ]);
@@ -26,24 +33,40 @@ function json(response, status, payload) {
   response.end(JSON.stringify(payload));
 }
 
-async function readJson(request) {
-  if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
-    throw new RequestError(415, 'unsupported_content_type', 'Send application/json.');
+async function readBody(request, contentType, limit) {
+  if (request.headers['content-type']?.split(';')[0].trim() !== contentType) {
+    throw new RequestError(415, 'unsupported_content_type', 'Send ' + contentType + '.');
   }
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+    if (size <= limit) chunks.push(chunk);
   }
-  if (size > MAX_BODY_BYTES) {
+  if (size > limit) {
     throw new RequestError(413, 'payload_too_large', 'The operation exceeds the request size limit.');
   }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(request) {
+  const body = await readBody(request, 'application/json', MAX_BODY_BYTES);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(body.toString('utf8'));
   } catch {
     throw new RequestError(400, 'invalid_json', 'Send a valid JSON document.');
   }
+}
+
+function sendAttachment(response, { bytes, name }) {
+  const escaped = encodeURIComponent(name).replace(/['()*]/g, (character) => '%' + character.charCodeAt(0).toString(16));
+  response.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': "attachment; filename=\"download\"; filename*=UTF-8''" + escaped,
+    'Content-Length': bytes.length,
+    'Cache-Control': 'no-store',
+  });
+  response.end(bytes);
 }
 
 function setHeaders(response) {
@@ -58,8 +81,19 @@ function localHost(host) {
   return /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host ?? '');
 }
 
+function readPrefix(request) {
+  const cursor = request.headers['x-vault-cursor'];
+  const digest = request.headers['x-vault-digest'];
+  if (cursor === undefined && digest === undefined) return undefined;
+  if (typeof cursor !== 'string' || typeof digest !== 'string') {
+    throw new RequestError(400, 'invalid_sync_prefix', 'Send the history cursor and digest together.');
+  }
+  return { cursor: validateCursor(cursor), digest: validateDigest(digest) };
+}
+
 export function createVaultServer(store, { log = console.info, findDevice } = {}) {
   const privateBrowser = Boolean(findDevice && store.findBrowserSession);
+  const metrics = createMetrics();
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (request, response) => {
     setHeaders(response);
     const method = request.method;
@@ -74,8 +108,17 @@ export function createVaultServer(store, { log = console.info, findDevice } = {}
       }
       const url = new URL(request.url, origin);
       pathname = url.pathname;
+      const operation = requestOperation(method, pathname);
+      if (operation) {
+        const start = performance.now();
+        response.once('finish', () => metrics.observe(operation, response.statusCode, (performance.now() - start) / 1000));
+      }
 
       if (method === 'GET' && pathname === '/health') return json(response, 200, { status: 'ok' });
+      if (method === 'GET' && pathname === '/metrics') {
+        response.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8', 'Cache-Control': 'no-store' });
+        return response.end(metrics.serialize());
+      }
       if (method === 'GET' && pathname === '/ready') {
         await store.ready();
         return json(response, 200, { status: 'ready' });
@@ -94,15 +137,40 @@ export function createVaultServer(store, { log = console.info, findDevice } = {}
           : await readDevice(request, response, findDevice)).accountId)
         : store;
       if (method === 'GET' && pathname === '/api/sync') {
-        return json(response, 200, await scopedStore.pull(validateCursor(url.searchParams.get('after'))));
+        return json(response, 200, await scopedStore.pull(validateCursor(url.searchParams.get('after')),
+          validateDigest(url.searchParams.get('digest'))));
       }
       if (method === 'POST' && pathname === '/api/sync') {
         const operation = validateOperation(await readJson(request), request.headers['idempotency-key']);
-        return json(response, 200, await scopedStore.write(operation));
+        return json(response, 200, await scopedStore.write(operation, readPrefix(request)));
       }
       const history = pathname.match(/^\/api\/records\/([0-9a-f-]{36})\/history$/);
       if (method === 'GET' && history && isUuid(history[1])) {
         return json(response, 200, await scopedStore.history(history[1]));
+      }
+
+      const uploads = scopedStore.attachments;
+      const recordAttachments = pathname.match(/^\/api\/records\/([0-9a-f-]{36})\/attachments$/);
+      if (recordAttachments && isUuid(recordAttachments[1]) && uploads) {
+        if (method === 'GET') return json(response, 200, await uploads.list(recordAttachments[1]));
+        if (method === 'POST') {
+          const file = validateAttachment(await readJson(request));
+          return json(response, 200, await uploads.start(recordAttachments[1], file));
+        }
+      }
+      const attachmentRoute = pathname.match(/^\/api\/attachments\/([0-9a-f-]{36})(?:\/(complete|chunks\/([0-9]|[1-2][0-9]|3[01])))?$/);
+      if (attachmentRoute && isUuid(attachmentRoute[1]) && uploads) {
+        const [, id, action, index] = attachmentRoute;
+        if (method === 'GET' && !action) return sendAttachment(response, await uploads.download(id));
+        if (method === 'PUT' && index !== undefined) {
+          const bytes = await readBody(request, 'application/octet-stream', CHUNK_BYTES);
+          return json(response, 200, await uploads.put(id, Number(index), bytes));
+        }
+        if (method === 'POST' && action === 'complete') return json(response, 200, await uploads.finish(id));
+        if (method === 'DELETE' && !action) {
+          await uploads.discard(id);
+          return json(response, 200, { status: 'discarded' });
+        }
       }
 
       if (method === 'GET' && pathname === '/' && privateBrowser) {
@@ -151,6 +219,7 @@ export function createVaultServer(store, { log = console.info, findDevice } = {}
 if (import.meta.main) {
   const port = Number(process.env.VAULT_PORT ?? '4173');
   const databaseUrl = process.env.VAULT_DATABASE_URL;
+  const bindHost = process.env.VAULT_BIND_HOST ?? '127.0.0.1';
   let store;
   if (databaseUrl) {
     const { openPostgresStore } = await import('./postgres-store.mjs');
@@ -168,7 +237,7 @@ if (import.meta.main) {
     store = openStore(databasePath, { seed: true });
   }
   const server = createVaultServer(store, { findDevice: store.findDevice });
-  server.listen(port, '127.0.0.1', () => {
+  server.listen(port, bindHost, () => {
     console.info((databaseUrl ? 'Authenticated API' : 'Demo vault') + ' available at http://127.0.0.1:' + server.address().port);
   });
   const stop = () => server.close(async () => {

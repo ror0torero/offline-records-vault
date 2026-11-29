@@ -1,9 +1,14 @@
-import { distinctValues, fields, projectRecords, valuesFor } from './domain.mjs';
+import { distinctValues, fields, historicalChange, projectRecords, valuesFor } from './domain.mjs';
 import { emptyDevice, openDeviceStore } from './device-store.mjs';
-import { SyncError, synchronize } from './sync.mjs';
+import { fetchJson, SyncError, synchronize } from './sync.mjs';
 import { getSession, profileKey, sessionRequest, signIn } from './session.mjs';
+import { createAttachmentPanel } from './attachment-panel.mjs';
+import { flushAttachments } from './attachments.mjs';
+import { createHistoryPanel } from './history.mjs';
+import { localizePage, setLanguage, translate as t } from './language.mjs';
 
 const $ = (id) => document.getElementById(id);
+const languageSelector = localizePage();
 const privateMode = document.querySelector('meta[name="vault-mode"]').content === 'private';
 const deviceName = new URL(location.href).searchParams.get('device') === 'b' ? 'b' : 'a';
 const demoOfflinePreference = 'simulate-offline-' + deviceName;
@@ -26,33 +31,49 @@ let listKey = '';
 $('device-' + deviceName).setAttribute('aria-current', 'page');
 
 const isOnline = () => navigator.onLine && !simulationOffline;
+const attachmentPanel = createAttachmentPanel({
+  onQueued: () => void runSync(),
+  onSessionEnded: () => lock('The session ended or changed. Saved edits stay on this device.'),
+});
+const historyPanel = createHistoryPanel({
+  restore(context, record, field) {
+    if (active !== context || editor?.id !== record.id || !mayDiscardDraft()) return;
+    const current = projectRecords(state).find(({ id }) => id === record.id);
+    const change = historicalChange(current, record, field);
+    if (change) void saveOperation(record.id, 'edit', { [field]: change });
+  },
+  onSessionEnded: () => lock('The session ended or changed. Saved edits stay on this device.'),
+});
 
 function setStatus(message) {
-  if ($('status').textContent !== message) $('status').textContent = message;
+  const translated = t(message);
+  if ($('status').textContent !== translated) $('status').textContent = translated;
 }
 
 function showError(message = '') {
-  $('notification').textContent = message;
+  $('notification').textContent = t(message);
   $('notification').hidden = !message;
 }
 
 function renderConnection() {
   $('offline').setAttribute('aria-pressed', String(simulationOffline));
-  $('offline').textContent = simulationOffline ? 'Reconnect' : 'Simulate offline';
+  $('offline').textContent = t(simulationOffline ? 'Reconnect' : 'Simulate offline');
   $('sync').disabled = !isOnline() || running;
   $('sign-out').disabled = !navigator.onLine;
   const pending = state.pending.length;
   if (!isOnline()) {
-    setStatus(pending === 0 ? 'Offline · No changes waiting' : 'Offline · ' + pending + ' waiting to sync');
+    setStatus(pending === 0 ? 'Offline · No changes waiting' : t('Offline · {count} waiting to sync', { count: pending }));
   } else if (running) {
     setStatus('Syncing…');
   } else if (retry) {
     setStatus('Connection interrupted · Retrying');
   } else if (pending) {
-    setStatus(pending + ' waiting to sync');
+    setStatus(t('{count} waiting to sync', { count: pending }));
   } else {
     setStatus(state.cursor ? 'Online · Up to date' : 'Online · Ready to sync');
   }
+  attachmentPanel.select(active, editor?.id, Boolean(active && isOnline()));
+  historyPanel.select(active, editor, Boolean(active && isOnline()));
 }
 
 function showSignIn(message = '', focus = false) {
@@ -72,6 +93,8 @@ function lock(message = '') {
   openEditor(null);
   state = emptyDevice();
   renderList([]);
+  attachmentPanel.select(undefined, undefined, false);
+  historyPanel.select(undefined, undefined, false);
   running = false;
   retry = 0;
   saving = false;
@@ -119,12 +142,12 @@ function renderList(records) {
     button.type = 'button';
     button.dataset.recordId = record.id;
     const titles = distinctValues(record, 'title');
-    button.textContent = titles.length === 1 ? titles[0] : 'Record title needs review';
+    button.textContent = titles.length === 1 ? titles[0] : t('Record title needs review');
     if (record.id === editor?.id) button.setAttribute('aria-current', 'true');
     const conflicting = fields.some((field) => distinctValues(record, field).length > 1);
     if (conflicting) {
       const note = document.createElement('small');
-      note.textContent = 'Review conflicting edits';
+      note.textContent = t('Review conflicting edits');
       button.append(note);
     }
     button.addEventListener('click', () => {
@@ -148,7 +171,7 @@ function openEditor(record, isNew = false) {
   dirty = false;
   $('editor').hidden = !record && !isNew;
   $('editor-empty').hidden = Boolean(record) || isNew;
-  $('editor-heading').textContent = isNew ? 'New record' : 'Record details';
+  $('editor-heading').textContent = t(isNew ? 'New record' : 'Record details');
   $('cancel').hidden = !isNew;
   $('stale').hidden = true;
   $('saved').textContent = '';
@@ -170,18 +193,18 @@ function renderConflicts() {
     const block = document.createElement('section');
     const heading = document.createElement('h3');
     heading.id = 'conflict-' + field;
-    heading.textContent = 'Resolve conflicting ' + labels[field];
+    heading.textContent = t('Resolve conflicting {field}', { field: t(labels[field]) });
     block.className = 'conflict';
     block.append(heading);
     const list = document.createElement('ul');
     options.forEach((value, index) => {
       const item = document.createElement('li');
       const text = document.createElement('span');
-      text.textContent = value === null || value === '' ? 'Empty' : value;
+      text.textContent = value === null || value === '' ? t('Empty') : value;
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = 'Keep this version';
-      button.setAttribute('aria-label', 'Keep ' + labels[field] + ' version ' + (index + 1));
+      button.textContent = t('Keep this version');
+      button.setAttribute('aria-label', t('Keep {field} version {number}', { field: t(labels[field]), number: index + 1 }));
       button.addEventListener('click', () => {
         const selected = editor;
         if (!selected || !$('editor').reportValidity()) return;
@@ -233,7 +256,7 @@ async function saveOperation(recordId, kind, changes) {
     openEditor(projected);
     render();
     if (focusWasInConflicts) $('editor-heading').focus();
-    $('saved').textContent = 'Saved on this device.';
+    $('saved').textContent = t('Saved on this device.');
     void runSync();
   } catch {
     if (active === context) showError('The change could not be saved on this device. Your editor still contains the draft.');
@@ -264,7 +287,7 @@ function readEdits() {
 }
 
 function mayDiscardDraft() {
-  return !dirty || confirm('Discard the unsaved changes to this record?');
+  return !dirty || confirm(t('Discard the unsaved changes to this record?'));
 }
 
 $('editor').addEventListener('input', () => { dirty = true; });
@@ -273,7 +296,7 @@ $('editor').addEventListener('submit', (event) => {
   const changes = readEdits();
   if (!changes) return;
   if (Object.keys(changes).length === 0) {
-    $('saved').textContent = 'No changes to save.';
+    $('saved').textContent = t('No changes to save.');
     return;
   }
   void saveOperation(editor?.id ?? crypto.randomUUID(), creating ? 'create' : 'edit', changes);
@@ -304,7 +327,10 @@ async function runSync() {
   renderConnection();
   let delay = 15_000;
   try {
-    await synchronize(context.profile, { isOnline: () => active === context && isOnline(), request: context.request });
+    const canSync = () => active === context && isOnline();
+    const request = context.request ?? fetchJson;
+    await synchronize(context.profile, { isOnline: canSync, request });
+    if (canSync()) await flushAttachments(context.profile.uploads, request, canSync);
     if (active === context) {
       retry = 0;
       showError();
@@ -314,7 +340,7 @@ async function runSync() {
     if (privateMode && error instanceof SyncError && error.status === 401) {
       lock('The session ended or changed. Saved edits stay on this device.');
     } else if (error instanceof SyncError && !error.retryable) {
-      showError(error.message + ' Changes remain on this device.');
+      showError(t(error.message) + ' ' + t('Changes remain on this device.'));
       delay = null;
     } else if (isOnline()) {
       retry += 1;
@@ -337,6 +363,7 @@ async function finishSync(context, delay) {
   if (active !== context) return;
   running = false;
   render();
+  void attachmentPanel.refresh();
   if (isOnline() && delay !== null) nextSync = setTimeout(() => void runSync(), delay);
 }
 
@@ -346,8 +373,32 @@ $('offline').addEventListener('click', () => {
   void runSync();
 });
 $('sync').addEventListener('click', () => void runSync());
-window.addEventListener('online', () => void runSync());
-window.addEventListener('offline', () => void runSync());
+function handleConnectivity() {
+  languageSelector.disabled = privateMode && !navigator.onLine;
+  void runSync();
+}
+
+languageSelector.disabled = privateMode && !navigator.onLine;
+window.addEventListener('online', handleConnectivity);
+window.addEventListener('offline', handleConnectivity);
+languageSelector.addEventListener('change', () => {
+  if (saving || $('attachment-file').files?.length) {
+    languageSelector.value = document.documentElement.lang;
+    if (!saving) showError('Save or clear the selected attachment before changing language.');
+    return;
+  }
+  if (!mayDiscardDraft()) {
+    languageSelector.value = document.documentElement.lang;
+    return;
+  }
+  try {
+    setLanguage(languageSelector.value);
+    location.reload();
+  } catch {
+    languageSelector.value = document.documentElement.lang;
+    showError('The language preference could not be saved.');
+  }
+});
 
 async function signInFromForm(event) {
   event.preventDefault();
@@ -383,7 +434,7 @@ async function signOut() {
 }
 
 if (privateMode) {
-  $('workspace-label').textContent = 'Private workspace';
+  $('workspace-label').textContent = t('Private workspace');
   $('device-a').parentElement.hidden = true;
   $('sign-out').hidden = false;
   $('sign-in-form').addEventListener('submit', (event) => void signInFromForm(event));

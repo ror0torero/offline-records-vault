@@ -1,0 +1,24 @@
+services:
+  vault:
+    build: .
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:4173:4173"
+    volumes:
+      - vault-data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4173/ready').then(response => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 3s
+      timeout: 2s
+      retries: 10
+volumes:
+  vault-data:

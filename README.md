@@ -1,6 +1,6 @@
 # Offline-First Records Sync & Recovery
 
-The local browser demo shows how two devices can edit a personal record offline, synchronize in either order, and review both values if they conflict. The PostgreSQL workspace adds browser sign-in, separate accounts, and revocable device credentials. The SQLite demo includes a verified snapshot and restore command.
+The local browser demo shows how two devices can edit a personal record offline, synchronize in either order, and review both values if they conflict. Records support resumable file attachments. The PostgreSQL workspace adds browser sign-in, separate accounts, and revocable device credentials. The SQLite demo includes a verified snapshot and restore command.
 
 ## Run the demo
 
@@ -12,6 +12,8 @@ npm start
 
 In Windows PowerShell, use `npm.cmd start` and `npm.cmd test` if script execution blocks `npm.ps1`. The application uses Node's built-in HTTP server and SQLite support. The default database is `data/vault.sqlite`.
 
+For a containerized demo, run `docker compose up --build --wait`. Open the same localhost address. Docker Compose publishes the demo on loopback and keeps its SQLite files in a named volume.
+
 1. Open [Device A](http://127.0.0.1:4173/?device=a) and [Device B](http://127.0.0.1:4173/?device=b) in separate tabs. Wait for both to show **Up to date**.
 2. Click **Simulate offline** in each tab. Change the sample record's notes to a different value on each device and save both.
 3. Click **Reconnect** on each device. Then use **Sync now** on Device A. Both notes will be available to review.
@@ -19,6 +21,20 @@ In Windows PowerShell, use `npm.cmd start` and `npm.cmd test` if script executio
 5. To try offline reload as well, open the demo once with networking available so the service worker can cache the app. Then disable the network from DevTools and refresh.
 
 The two device choices maintain separate IndexedDB state in the same browser. The application supports real disconnection after its first online load. The simulated mode only pauses the selected device's sync.
+
+Choose **हिन्दी** from **Language** for a Hindi interface. Saved records and queued changes stay on their device when the language changes. Record titles, notes, and file names are kept as entered.
+
+### Recover a recent version
+
+Select a record and choose **Load recent versions** while connected. Expand a version and restore an eligible field. The restore creates a new edit in the local sync queue and retains the existing history. If a different device edits the same field before the restore arrives, both values can be reviewed as a conflict.
+
+### Attach a file offline
+
+1. Select an existing record. Click **Simulate offline**, choose a file up to 8 MiB and click **Add attachment**.
+2. Confirm it says **Waiting to upload**. In demo mode, a reload keeps the queued file on that device.
+3. Click **Reconnect**. The attachment panel updates when verification completes. A second device can retrieve it after syncing or opening the record online.
+
+The client resumes from the server's next committed byte offset after an interruption. It keeps its file until the server confirms completion. Published files can be downloaded online and are included in database snapshots. See [ADR 004](docs/adr-004-resumable-attachments.md) for quotas, integrity checks, and expiry.
 
 ## Architecture
 
@@ -56,8 +72,9 @@ sequenceDiagram
 - **Deterministic conflicts.** Each field keeps its current candidate values. An edit supersedes the versions it observed. An unseen concurrent value stays available for review. Edits to independent fields merge naturally.
 - **Transactional idempotency.** The operation UUID identifies both the mutation and the receipt. Replaying the same canonical payload returns the prior sequence. Changing the payload under that UUID yields a conflict. Version validation, materialized records, and the change log commit together.
 - **Bounded reads.** Clients pull changes in pages of up to 100. History returns up to the latest 50 revisions for a record. The app retries transient errors with bounded exponential backoff and jitter.
+- **Restored history checks.** Devices remember a digest for the history they have seen. The server checks that digest during reads and writes. If a restored database has different history at the same cursor, the vault pauses sync and keeps the local queue.
 
-See the [OpenAPI specification](openapi.yaml) and [sync decision record](docs/adr-001-sync.md).
+See the [OpenAPI specification](openapi.yaml), [sync decision record](docs/adr-001-sync.md), and [restored history decision record](docs/adr-005-restored-history.md).
 
 ## Private workspace with PostgreSQL
 
@@ -93,22 +110,26 @@ npm run snapshot -- data/vault.sqlite data/vault-backup.sqlite
 npm run snapshot -- data/vault-backup.sqlite data/vault-restored.sqlite
 ```
 
-For a restore drill, start a separate demo on a fresh origin with `VAULT_DATABASE` set to the restored file and `VAULT_PORT` set to a different port. This keeps the drill independent of existing browser cursors and unsent changes. The tests verify that record history and idempotency receipts survive the restore. Live replacement of a database while existing clients hold a divergent cursor remains a separate recovery case.
+For a restore drill, start a separate demo on a fresh origin with `VAULT_DATABASE` set to the restored file and `VAULT_PORT` set to a different port. This keeps the drill independent of existing browser cursors and unsent changes. Tests verify that attachments, history, and idempotency receipts survive the restore. If an existing device reports different server history, keep its local browser data until you can reconcile its queued changes against the intended database. The upgrade records the digest the first time an older client syncs, so verify the intended database before connecting an older device after a restore.
 
 ## Verification
 
 Run `npm test` from the project directory to verify the domain logic, SQLite persistence, recovery, and HTTP API. The suite covers reconnect order, concurrent edits, stale conflict resolution, restart persistence, receipt replay, invalid ancestry, pagination, input validation, and account scoping at the API boundary.
 
-The PostgreSQL suite requires `VAULT_TEST_DATABASE_URL` pointing to a **disposable empty database** and the PostgreSQL driver installed. The suite creates and rolls back the vault schema, and checks concurrent cursor publication, isolated records and receipts, and credential expiry and revocation. The CI workflow configures a disposable PostgreSQL 18 service for this test. The PostgreSQL service on the development machine requires credentials, so the live database test was skipped there.
+The PostgreSQL suite requires `VAULT_TEST_DATABASE_URL` pointing to a **disposable empty database** and the PostgreSQL driver installed. The suite creates and rolls back the vault schema. It checks cursor publication, account isolation, credential expiry and revocation, attachment integrity, and migration of history digests. The CI workflow sets up a disposable PostgreSQL 18 service. The latest local run skipped these live database tests.
 
 The demo browser smoke check verified that a queued edit survives a reload, both versions appear after reconnecting, and the selected resolution reaches both devices. The private browser smoke check used synthetic accounts with a SQLite-backed test fixture. An offline edit created in one account survived sign-out, remained hidden from the second account, and synced when the first device signed back in. The live PostgreSQL session store needs its own integration run.
 
-The test timings are smoke checks. Record workload, client count, database size, machine, and p95 sync latency when publishing a load benchmark.
+Automated tests for attachments check the browser client's upload protocol, a lost acknowledgment after a committed chunk, server restart, content verification, cross-account isolation, and SQLite restore. Browser shell tests verify that both entry points serve their module graphs and that the demo service worker covers the public modules.
+
+### Performance and observability
+
+See the [benchmark workload and measured results](docs/benchmark.md). Run `npm run bench -- 32 30` to repeat the 32-client scenario. The local `/metrics` endpoint serves aggregate HTTP duration histograms grouped by operation and response class. It excludes record IDs, account IDs, file names, request contents, and credentials. Each response includes a request ID for correlating server errors.
 
 ## Release scope
 
-This milestone runs on localhost and uses sample metadata. It prepares the following release milestones.
+This release is a loopback development build with synthetic data.
 
 1. **Database and identity.** Exercise the PostgreSQL path in CI, add OIDC-backed browser sessions, use least-privilege database roles, and run a PostgreSQL restore drill.
-2. **Attachments and recovery.** Add resumable object uploads, integrity checks before publication, version recovery, and asynchronous processing. Define retention and recovery targets before deploying.
-3. **Release validation.** Add localization, WCAG 2.1 AA verification with screen-reader and keyboard testing, low-bandwidth testing, a seeded container setup, staging rollback, trace and metric export, and reproducible load tests.
+2. **Attachments and recovery.** Measure attachment throughput with representative workloads. A larger deployment needs object storage, scheduled cleanup, and a recovery drill that verifies both metadata and file bytes.
+3. **Release validation.** Run the Docker Compose smoke job, verify the localized UI with screen readers and keyboard navigation, test low-bandwidth use, and run staging and rollback drills. The browser attachment and version-recovery interactions also need a full browser pass.

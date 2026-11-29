@@ -33,9 +33,30 @@ h1, h2, h3, p { margin: 0; }
 .brand { display: flex; align-items: center; gap: .65rem; color: var(--ink); font-size: 1.12rem; font-weight: 700; text-decoration: none; white-space: nowrap; }
 .brand-mark { display: block; width: 1.15rem; height: .95rem; border: 2px solid var(--accent); border-top-width: .31rem; border-radius: .2rem; }
 .demo-label { color: var(--muted); font-size: .875rem; text-align: right; }
+.topbar-controls { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.topbar-controls label { margin: 0; }
+.topbar-controls select { font: inherit; min-height: 2.4rem; color: var(--ink); background: var(--surface); }
 .workspace { max-width: 70.5rem; margin: auto; padding: 2.8rem 1.25rem 3rem; }
 .sign-in-panel { max-width: 29rem; padding: 1.4rem; background: var(--surface); border: 1px solid var(--border); border-radius: .7rem; }
 .sign-in-panel form { padding: 1.15rem 0 0; }
+.attachments { border-top: 1px solid var(--border); padding: 1rem 1.4rem; }
+.attachments h3 { margin: 0 0 .55rem; font-size: 1rem; }
+.attachment-form { padding: 0; }
+.attachment-input { display: flex; align-items: start; gap: .6rem; flex-wrap: wrap; }
+.attachment-input input { flex: 1 1 12rem; min-width: 0; }
+.attachment-list { list-style: none; margin: .5rem 0; padding: 0; }
+.attachment-list li { display: flex; align-items: center; justify-content: space-between; gap: .65rem; padding: .45rem 0; }
+.attachment-list li strong { overflow-wrap: anywhere; }
+.attachment-list li small { display: block; color: var(--muted); }
+.history { border-top: 1px solid var(--border); padding: 1rem 1.4rem; }
+.history-heading, .history-field { display: flex; align-items: center; justify-content: space-between; gap: .7rem; }
+.history-heading { flex-wrap: wrap; }
+.history-heading h3 { margin: 0; font-size: 1rem; }
+.history-list { list-style: none; margin: .5rem 0 0; padding: 0; }
+.history-list li + li { border-top: 1px solid var(--border); }
+.history-list summary { cursor: pointer; padding: .44rem 0; }
+.history-field { padding: .36rem 0 .36rem .9rem; }
+.history-field span { white-space: pre-wrap; overflow-wrap: anywhere; }
 .overview { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.6rem; }
 h1 { font: 600 clamp(2.15rem, 4vw, 3.25rem)/1.12 Georgia, serif; letter-spacing: -.045em; }
 .lede { margin-top: .5rem; color: var(--muted); }

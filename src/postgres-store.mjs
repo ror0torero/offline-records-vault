@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { applyOperation } from '../public/domain.mjs';
 import { RequestError } from './validation.mjs';
+import { attachmentStore } from './attachments.mjs';
+import { emptyDigest, nextDigest, verifyPrefix } from './sync-digest.mjs';
 
 const PAGE_SIZE = 100;
 
@@ -50,7 +52,12 @@ async function withTransaction(pool, run) {
 
 export async function migrate(pool, direction) {
   if (direction !== 'up' && direction !== 'down') throw new Error('Invalid migration direction.');
-  const migrations = [['001_initial', 'vault.accounts'], ['002_browser_sessions', 'vault.browser_sessions']];
+  const migrations = [
+    ['001_initial', 'vault.accounts'],
+    ['002_browser_sessions', 'vault.browser_sessions'],
+    ['003_attachments', 'vault.attachments'],
+    ['004_sync_digests', 'vault.change_digests'],
+  ];
   if (direction === 'down') migrations.reverse();
   return withTransaction(pool, async (client) => {
     await client.query('SELECT pg_advisory_xact_lock(294017607)');
@@ -71,13 +78,24 @@ export async function openPostgresStore(connectionString) {
 }
 
 export function createPostgresStore(pool) {
-  async function write(accountId, operation) {
+  async function digestAt(client, accountId, sequence) {
+    if (sequence === 0) return emptyDigest;
+    const { rows: [row] } = await client.query(
+      'SELECT digest FROM vault.change_digests WHERE account_id = $1 AND seq = $2',
+      [accountId, sequence],
+    );
+    return row?.digest;
+  }
+
+  async function write(accountId, operation, prefix) {
     const payload = JSON.stringify(operation);
     const fingerprint = createHash('sha256').update(payload).digest('hex');
     return withTransaction(pool, async (client) => {
       // This row lock lasts through commit. Each account therefore publishes its cursors in commit order.
       const { rows: [account] } = await client.query('SELECT head FROM vault.accounts WHERE id = $1 FOR UPDATE', [accountId]);
       if (!account) throw new RequestError(401, 'device_unauthorized', 'The vault account is unavailable.');
+      const head = Number(account.head);
+      if (prefix) verifyPrefix(prefix.cursor, head, prefix.digest, await digestAt(client, accountId, prefix.cursor));
 
       const { rows: [previous] } = await client.query(
         'SELECT seq, fingerprint FROM vault.changes WHERE account_id = $1 AND operation_id = $2',
@@ -114,7 +132,7 @@ export function createPostgresStore(pool) {
         }
       }
 
-      const sequence = Number(account.head) + 1;
+      const sequence = head + 1;
       const snapshot = JSON.stringify(applyOperation(record?.snapshot, operation));
       await client.query(`
         INSERT INTO vault.records (account_id, id, snapshot) VALUES ($1, $2, $3)
@@ -128,39 +146,46 @@ export function createPostgresStore(pool) {
         INSERT INTO vault.field_versions (account_id, record_id, field, operation_id)
         SELECT $1::uuid, $2::uuid, field, $3::uuid FROM unnest($4::text[]) AS fields(field)
       `, [accountId, operation.recordId, operation.id, fields]);
+      const digest = nextDigest(await digestAt(client, accountId, head), fingerprint);
+      await client.query('INSERT INTO vault.change_digests (account_id, seq, digest) VALUES ($1, $2, $3)',
+        [accountId, sequence, digest]);
       await client.query('UPDATE vault.accounts SET head = $2 WHERE id = $1', [accountId, sequence]);
       return { operationId: operation.id, sequence };
     });
   }
 
-  async function pull(accountId, after) {
+  async function pull(accountId, after, expectedDigest) {
     const { rows } = await pool.query(`
-      SELECT account.head, change.seq, change.operation_id, change.snapshot
+      SELECT account.head, anchor.digest AS anchor, change.seq, change.operation_id, change.snapshot, change.digest
       FROM vault.accounts AS account
+      LEFT JOIN vault.change_digests AS anchor ON anchor.account_id = account.id AND anchor.seq = $2
       LEFT JOIN LATERAL (
-        SELECT seq, operation_id, snapshot FROM vault.changes
-        WHERE account_id = account.id AND seq > $2 ORDER BY seq LIMIT $3
+        SELECT entry.seq, entry.operation_id, entry.snapshot, witness.digest FROM vault.changes AS entry
+        JOIN vault.change_digests AS witness ON witness.account_id = entry.account_id AND witness.seq = entry.seq
+        WHERE entry.account_id = account.id AND entry.seq > $2 ORDER BY entry.seq LIMIT $3
       ) AS change ON true
       WHERE account.id = $1 ORDER BY change.seq
     `, [accountId, after, PAGE_SIZE + 1]);
     if (!rows.length) throw new RequestError(401, 'device_unauthorized', 'The vault account is unavailable.');
-    if (after > Number(rows[0].head)) {
-      throw new RequestError(409, 'cursor_ahead', 'This server has fewer changes than this device has seen.');
-    }
+    const anchor = after === 0 ? emptyDigest : rows[0].anchor;
+    verifyPrefix(after, Number(rows[0].head), expectedDigest, anchor);
     const changes = rows[0].seq === null ? [] : rows;
     const events = changes.slice(0, PAGE_SIZE).map((row) => ({
       sequence: Number(row.seq),
       operationId: row.operation_id,
       record: row.snapshot,
+      digest: row.digest,
     }));
-    return { events, cursor: events.at(-1)?.sequence ?? after, more: changes.length > PAGE_SIZE };
+    const last = events.at(-1);
+    return { events, cursor: last?.sequence ?? after, cursorDigest: last?.digest ?? anchor, more: changes.length > PAGE_SIZE };
   }
 
   return {
     forAccount(accountId) {
       return {
-        write: (operation) => write(accountId, operation),
-        pull: (after) => pull(accountId, after),
+        attachments: postgresAttachments(pool, accountId),
+        write: (operation, prefix) => write(accountId, operation, prefix),
+        pull: (after, digest) => pull(accountId, after, digest),
         async history(recordId) {
           const { rows } = await pool.query(`
             SELECT seq, operation, snapshot FROM vault.changes
@@ -214,10 +239,39 @@ export function createPostgresStore(pool) {
       await pool.query('DELETE FROM vault.browser_sessions WHERE token_digest = $1', [digest]);
     },
     async ready() {
-      await pool.query('SELECT (SELECT head FROM vault.accounts LIMIT 1), (SELECT id FROM vault.browser_sessions LIMIT 1)');
+      await pool.query(`
+        SELECT (SELECT head FROM vault.accounts LIMIT 1),
+          (SELECT id FROM vault.browser_sessions LIMIT 1),
+          (SELECT id FROM vault.attachments LIMIT 1),
+          (SELECT seq FROM vault.change_digests LIMIT 1)
+      `);
     },
     close: () => pool.end(),
   };
+}
+
+function postgresAttachments(pool, accountId) {
+  async function run(client, operation) {
+    const iterator = operation();
+    let result = iterator.next();
+    while (!result.done) {
+      const [sql, values] = result.value;
+      let index = 0;
+      const { rows } = await client.query(sql.replaceAll('?', () => '$' + ++index), values);
+      result = iterator.next(rows);
+    }
+    return result.value;
+  }
+
+  return attachmentStore({
+    accountId,
+    namespace: 'vault.',
+    read: (operation) => run(pool, operation),
+    write: (operation) => withTransaction(pool, async (client) => {
+      await client.query('SELECT id FROM vault.accounts WHERE id = $1 FOR UPDATE', [accountId]);
+      return run(client, operation);
+    }),
+  });
 }
 
 export async function issueDevice(pool, { accountId, newAccount, deviceId, label, digest }) {
