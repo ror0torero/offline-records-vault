@@ -60,6 +60,7 @@ test('two offline devices preserve edits, resume an attachment after reload, and
     await expect(page.getByRole('heading', { name: 'Resolve conflicting notes' })).toBeVisible();
     await page.getByRole('listitem').filter({ hasText: 'Keep the paper copy' })
       .getByRole('button', { name: /Keep notes version/ }).click();
+    await expect(note(page)).toHaveValue('Keep the paper copy');
     await expect(status(page)).toContainText('Up to date');
     await second.getByRole('button', { name: 'Sync now' }).click();
     await expect(note(second)).toHaveValue('Keep the paper copy');
@@ -78,12 +79,112 @@ test('two offline devices preserve edits, resume an attachment after reload, and
     await second.getByRole('button', { name: 'Sync now' }).click();
     await expect(note(second)).toHaveValue(initialNote);
 
-    await page.setViewportSize({ width: 360, height: 780 });
+    await page.setViewportSize({ width: 320, height: 780 });
     await page.getByLabel('Language').selectOption('hi');
     await expect(page.locator('html')).toHaveAttribute('lang', 'hi');
     await expect(page.locator('#vault-title')).toHaveText('आपके रिकॉर्ड');
     await expect(page.getByRole('button', { name: 'Device warranty' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally {
+    await stop(server);
+    store.close();
+  }
+});
+
+async function tabTo(page, target) {
+  for (let step = 0; step < 25; step += 1) {
+    await page.keyboard.press('Tab');
+    if (await target.evaluate((element) => element === document.activeElement)) return;
+  }
+  throw new Error('Could not reach ' + target + ' by keyboard.');
+}
+
+test('keyboard navigation keeps focus through saving, syncing, and opening version history', async ({ page }) => {
+  const store = openStore(':memory:', { seed: true });
+  const server = createVaultServer(store);
+  try {
+    const origin = await serve(server);
+    await page.goto(origin);
+    await expect(status(page)).toContainText('Up to date');
+    const skipLink = page.getByRole('link', { name: 'Skip to records' });
+    await page.keyboard.press('Tab');
+    await expect(skipLink).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('main')).toBeFocused();
+
+    const add = page.getByRole('button', { name: 'Add record' });
+    await tabTo(page, add);
+    await page.keyboard.press('Enter');
+    const title = page.getByRole('textbox', { name: 'Title' });
+    await expect(title).toBeFocused();
+    await page.keyboard.insertText('Keyboard record');
+    await page.keyboard.press('Tab');
+    await expect(note(page)).toBeFocused();
+    await page.keyboard.insertText('Saved by keyboard');
+    const save = page.getByRole('button', { name: 'Save record' });
+    await tabTo(page, save);
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Saved on this device.', { exact: true })).toBeVisible();
+    await expect(save).toBeFocused();
+    await expect(status(page)).toContainText('Up to date');
+
+    const history = page.getByRole('button', { name: 'Load recent versions' });
+    await tabTo(page, history);
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Version 2', { exact: true })).toBeVisible();
+    await expect(history).toBeFocused();
+    await page.keyboard.press('Tab');
+    const version = page.locator('#history-list summary').first();
+    await expect(version).toBeFocused();
+    expect(await version.evaluate((element) => getComputedStyle(element).outlineStyle)).toBe('solid');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Notes: Saved by keyboard', { exact: true })).toBeVisible();
+
+    const sync = page.getByRole('button', { name: 'Sync now' });
+    await tabTo(page, sync);
+    await page.keyboard.press('Enter');
+    await expect(status(page)).toContainText('Up to date');
+    await expect(sync).toBeFocused();
+  } finally {
+    await stop(server);
+    store.close();
+  }
+});
+
+test('attachment upload and download complete at 256 Kibit/s up and 512 Kibit/s down', async ({ context, page }) => {
+  test.setTimeout(90_000);
+  const store = openStore(':memory:', { seed: true });
+  const server = createVaultServer(store);
+  try {
+    const origin = await serve(server);
+    await page.goto(origin);
+    await expect(status(page)).toContainText('Up to date');
+
+    const network = await context.newCDPSession(page);
+    await network.send('Network.emulateNetworkConditionsByRule', {
+      offline: false,
+      matchedNetworkConditions: [{
+        urlPattern: '', latency: 300, uploadThroughput: 32 * 1024, downloadThroughput: 64 * 1024,
+      }],
+    });
+
+    const contents = Buffer.alloc(640 * 1024, 's');
+    await page.getByLabel(/Choose a file/).setInputFiles({ name: 'Slow link.txt', mimeType: 'text/plain', buffer: contents });
+    const firstChunk = page.waitForResponse((response) =>
+      response.request().method() === 'PUT' && response.url().endsWith('/chunks/0') && response.ok(), { timeout: 30_000 });
+    const started = Date.now();
+    await page.getByRole('button', { name: 'Add attachment' }).click();
+    await firstChunk;
+    expect(Date.now() - started).toBeGreaterThan(8_000);
+    const downloadButton = page.getByRole('button', { name: 'Download Slow link.txt' });
+    await expect(downloadButton).toBeVisible({ timeout: 50_000 });
+    const receivedAt = Date.now();
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 35_000 }),
+      downloadButton.click(),
+    ]);
+    expect(Date.now() - receivedAt).toBeGreaterThan(8_000);
+    expect(hash(await readFile(await download.path()))).toBe(hash(contents));
   } finally {
     await stop(server);
     store.close();

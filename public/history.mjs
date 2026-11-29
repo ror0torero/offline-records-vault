@@ -19,7 +19,7 @@ export function createHistoryPanel({ restore, onSessionEnded }) {
 
   function render() {
     panel.hidden = !selection.recordId;
-    load.disabled = loading || !online || !selection.recordId;
+    load.setAttribute('aria-disabled', String(loading || !online || !selection.recordId));
     const info = t(online ? message : 'Connect to load version history.');
     if (status.textContent !== info) status.textContent = info;
     const key = JSON.stringify([entries, current]);
@@ -66,7 +66,7 @@ export function createHistoryPanel({ restore, onSessionEnded }) {
 
   load.addEventListener('click', async () => {
     const target = selection;
-    if (!target.recordId || loading) return;
+    if (!target.recordId || loading || !online) return;
     loading = true;
     message = 'Loading history…';
     render();

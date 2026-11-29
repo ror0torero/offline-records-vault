@@ -1,6 +1,8 @@
 import { SyncError } from './sync.mjs';
 
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+const CHUNK_TIMEOUT_MS = 15_000;
+const DOWNLOAD_TIMEOUT_MS = 360_000;
 const collectionPath = (recordId) => '/api/records/' + recordId + '/attachments';
 const filePath = (id) => '/api/attachments/' + id;
 
@@ -20,7 +22,9 @@ export async function describeAttachment(recordId, file) {
 }
 
 export const listAttachments = (request, recordId) => request(collectionPath(recordId));
-export const downloadAttachment = (request, id) => request(filePath(id), { responseKind: 'blob' });
+export const downloadAttachment = (request, id) => request(filePath(id), {
+  responseKind: 'blob', timeoutMs: DOWNLOAD_TIMEOUT_MS,
+});
 
 export async function flushAttachments(queue, request, online) {
   for (const { meta, recordId, file, error } of await queue.list()) {
@@ -37,7 +41,7 @@ export async function flushAttachments(queue, request, online) {
         const offset = status.received;
         const chunk = file.slice(offset, offset + status.chunkBytes);
         status = await request(base + '/chunks/' + (offset / status.chunkBytes), {
-          method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: chunk,
+          method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: chunk, timeoutMs: CHUNK_TIMEOUT_MS,
         });
       }
       if (!online()) break;

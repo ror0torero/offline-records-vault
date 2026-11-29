@@ -25,7 +25,7 @@ export function createAttachmentPanel({ onQueued, onSessionEnded }) {
 
   function render() {
     panel.hidden = !selection.recordId;
-    add.disabled = submitting;
+    add.setAttribute('aria-disabled', String(submitting));
     const received = new Set(remote.map(({ id }) => id));
     const pending = queued.filter(({ id }) => !received.has(id));
     const key = JSON.stringify([remote, pending.map(({ meta: { id }, error }) => [id, error]), connected]);
@@ -60,9 +60,9 @@ export function createAttachmentPanel({ onQueued, onSessionEnded }) {
       button.dataset.fileId = file.id;
       button.setAttribute('aria-label', t(action) + ' ' + file.name);
       button.addEventListener('click', () => {
-        if (button.disabled) return;
-        button.disabled = true;
-        void run().finally(() => { button.disabled = false; });
+        if (button.getAttribute('aria-disabled') === 'true') return;
+        button.setAttribute('aria-disabled', 'true');
+        void run().finally(() => { button.removeAttribute('aria-disabled'); });
       });
       row.append(button);
     }

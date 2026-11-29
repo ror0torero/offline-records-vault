@@ -16,7 +16,7 @@
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--page); color: var(--ink); }
 a { color: var(--accent); text-underline-offset: .2em; }
-a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, h2:focus-visible {
+:is(a, button, input, textarea, select, summary, main, h1, h2):focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
@@ -66,9 +66,10 @@ button {
   font: inherit; font-size: .9rem; font-weight: 600;
 }
 button:hover { background: var(--selected); }
-button:disabled { color: var(--muted); cursor: default; opacity: .75; }
+button:is(:disabled, [aria-disabled="true"]) { color: var(--muted); cursor: default; opacity: .75; }
 .primary { background: var(--accent); border-color: var(--accent); color: white; }
 .primary:hover { background: #215b4b; }
+.primary[aria-disabled="true"] { color: white; }
 .connection {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem;
   padding: .65rem; margin-bottom: 1.2rem; background: #e9eee8; border: 1px solid var(--border); border-radius: .6rem;

@@ -10,8 +10,8 @@ export class SyncError extends Error {
   }
 }
 
-export async function fetchJson(path, { responseKind, ...options } = {}) {
-  const timeout = AbortSignal.timeout(8000);
+export async function fetchJson(path, { responseKind, timeoutMs = 8_000, ...options } = {}) {
+  const timeout = AbortSignal.timeout(timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   const response = await fetch(path, { ...options, signal, cache: 'no-store' });
   if (response.ok && responseKind === 'blob') return response.blob();

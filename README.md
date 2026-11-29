@@ -124,7 +124,9 @@ Run `npm test` from the project directory to verify the domain logic, SQLite per
 
 The PostgreSQL suite requires `VAULT_TEST_DATABASE_URL` pointing to a **disposable empty database**. Its test login needs to be able to create a role for the runtime grants test. The suite creates and rolls back the vault schema. It checks cursor publication, account isolation, credential expiry and revocation, attachment integrity, history-digest migration, and restricted runtime grants. CI provides a disposable PostgreSQL 18 service.
 
-Run `npm ci`, then `npx playwright install chromium` and `npm run test:browser`. Set `VAULT_BROWSER_CHANNEL=msedge` to use an installed Microsoft Edge. To exercise the private browser flow against PostgreSQL, set `VAULT_BROWSER_DATABASE_URL` to a **disposable empty database**. The browser tests cover offline reload, conflicting edits, a byte-for-byte attachment round trip, version recovery, Hindi at a narrow viewport, and account switching. Both tests passed in Edge on Windows with PostgreSQL 18 for the private flow.
+Run `npm ci`, then `npx playwright install chromium` and `npm run test:browser`. Set `VAULT_BROWSER_CHANNEL=msedge` to use an installed Microsoft Edge. To exercise the private browser flow against PostgreSQL, set `VAULT_BROWSER_DATABASE_URL` to a **disposable empty database**. The browser tests cover offline reload, conflicting edits, version recovery, Hindi at a 320-pixel viewport, and account switching.
+
+The keyboard test exercises the skip link, visible focus, record editing and saving, version history, and manual sync. The slow-network test verifies a 640 KiB attachment byte for byte in Chromium with 256 Kibit/s upload, 512 Kibit/s download, and 300 ms of emulated latency. Both the first upload chunk and the download must take more than eight seconds. The client gives upload chunks 15 seconds and downloads six minutes while ordinary API requests retain an eight-second deadline.
 
 Automated tests for attachments check the browser client's upload protocol, a lost acknowledgment after a committed chunk, server restart, content verification, cross-account isolation, and SQLite restore. Browser shell tests verify that both entry points serve their module graphs and that the demo service worker covers the public modules.
 
@@ -142,4 +144,4 @@ This release is a loopback development build with synthetic data.
 
 1. **Database and identity.** Run the CI workflow on a hosted branch and verify OIDC-backed browser sessions for a public deployment.
 2. **Attachments and recovery.** Measure attachment throughput with representative workloads. A larger deployment needs object storage, scheduled cleanup, and a recovery drill that covers the deployed storage.
-3. **Release validation.** Run the Docker Compose smoke job, verify the localized UI with screen readers and keyboard navigation, test low-bandwidth use, and run staging and rollback drills.
+3. **Release validation.** Run the Docker Compose smoke job, test the localized UI with screen readers, and run staging and rollback drills.

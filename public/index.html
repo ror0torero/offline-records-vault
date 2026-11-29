@@ -23,7 +23,7 @@
     </div>
   </header>
 
-  <main id="main" class="workspace">
+  <main id="main" class="workspace" tabindex="-1">
     <p id="notification" class="notification" role="alert" hidden></p>
     <section id="sign-in-panel" class="sign-in-panel" aria-labelledby="sign-in-title" hidden>
       <h1 id="sign-in-title" data-copy>Open your vault</h1>
@@ -60,7 +60,7 @@
       <section class="record-panel" aria-labelledby="record-heading">
         <div class="panel-heading">
           <h2 id="record-heading" data-copy>Records</h2>
-          <span id="record-count" class="count" aria-label="Record count" data-label>0</span>
+          <span class="count"><span class="sr-only" data-copy>Record count</span> <span id="record-count">0</span></span>
         </div>
         <ul id="records" class="record-list"></ul>
         <p id="empty" class="empty" hidden data-copy>Add a record to get started.</p>

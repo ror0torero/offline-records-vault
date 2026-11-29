@@ -58,7 +58,7 @@ function showError(message = '') {
 function renderConnection() {
   $('offline').setAttribute('aria-pressed', String(simulationOffline));
   $('offline').textContent = t(simulationOffline ? 'Reconnect' : 'Simulate offline');
-  $('sync').disabled = !isOnline() || running;
+  $('sync').setAttribute('aria-disabled', String(!isOnline() || running));
   $('sign-out').disabled = !navigator.onLine;
   const pending = state.pending.length;
   if (!isOnline()) {
@@ -98,7 +98,7 @@ function lock(message = '') {
   running = false;
   retry = 0;
   saving = false;
-  $('save').disabled = false;
+  $('save').removeAttribute('aria-disabled');
   simulationOffline = false;
   $('device-credential').value = '';
   showSignIn(message, Boolean(previous));
@@ -242,7 +242,7 @@ async function saveOperation(recordId, kind, changes) {
   const context = active;
   if (!context || saving) return;
   saving = true;
-  $('save').disabled = true;
+  $('save').setAttribute('aria-disabled', 'true');
   try {
     const operation = { id: crypto.randomUUID(), recordId, kind, changes };
     const savedState = await context.profile.update((current) => {
@@ -263,7 +263,7 @@ async function saveOperation(recordId, kind, changes) {
   } finally {
     if (active === context) {
       saving = false;
-      $('save').disabled = false;
+      $('save').removeAttribute('aria-disabled');
     }
   }
 }
@@ -293,6 +293,7 @@ function mayDiscardDraft() {
 $('editor').addEventListener('input', () => { dirty = true; });
 $('editor').addEventListener('submit', (event) => {
   event.preventDefault();
+  if (saving) return;
   const changes = readEdits();
   if (!changes) return;
   if (Object.keys(changes).length === 0) {
