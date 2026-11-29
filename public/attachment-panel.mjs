@@ -1,6 +1,7 @@
 import { describeAttachment, downloadAttachment, listAttachments, retryAttachment } from './attachments.mjs';
 import { fetchJson, SyncError } from './sync.mjs';
 import { translate as t } from './language.mjs';
+import { downloadBlob } from './download.mjs';
 
 export function createAttachmentPanel({ onQueued, uploadRequest, onHistoryMismatch, onSessionEnded }) {
   const el = (id) => document.getElementById(id);
@@ -32,21 +33,29 @@ export function createAttachmentPanel({ onQueued, uploadRequest, onHistoryMismat
     const key = JSON.stringify([remote, pending.map(({ meta: { id }, error }) => [id, error]), connected]);
     if (key !== listKey) {
       listKey = key;
-      const previous = document.activeElement?.dataset.fileId;
+      const focused = list.contains(document.activeElement) ? document.activeElement.dataset : null;
+      const target = selection;
       const rows = [
-        ...remote.map((file) => item(file, connected ? 'Available' : 'Connect to download', connected ? 'Download' : null,
-          () => saveDownload(selection, file))),
-        ...pending.map((entry) => item(entry.meta, entry.error ? entry.error : 'Waiting to upload',
-          entry.error && connected ? 'Retry' : null, () => retry(selection, entry))),
+        ...remote.map((file) => item(file, connected ? 'Available' : 'Connect to download',
+          connected ? [['Download', () => saveDownload(target, file)]] : [])),
+        ...pending.map((entry) => {
+          const actions = [['Save local copy', () => saveLocalCopy(target, entry)]];
+          if (entry.error && connected) actions.push(['Retry', () => retry(target, entry)]);
+          return item(entry.meta, entry.error || 'Waiting to upload', actions);
+        }),
       ];
       list.replaceChildren(...rows);
-      if (previous) rows.find((row) => row.lastChild.dataset.fileId === previous)?.lastChild.focus();
+      if (focused) {
+        const buttons = [...list.querySelectorAll('button')].filter(({ dataset }) => dataset.fileId === focused.fileId);
+        const replacement = buttons.find(({ dataset }) => dataset.action === focused.action) ?? buttons[0] ?? add;
+        replacement.focus();
+      }
     }
     const uploadMessage = connected && pending.some(({ error }) => !error) ? uploadStatus : '';
     setStatus(message || uploadMessage || (!remote.length && !pending.length ? 'No attachments yet.' : ''));
   }
 
-  function item(file, detail, action, run) {
+  function item(file, detail, actions) {
     const row = document.createElement('li');
     const description = document.createElement('div');
     const title = document.createElement('strong');
@@ -55,19 +64,23 @@ export function createAttachmentPanel({ onQueued, uploadRequest, onHistoryMismat
     subtitle.textContent = Math.ceil(file.size / 1024) + ' KiB · ' + t(detail);
     description.append(title, subtitle);
     row.append(description);
-    if (action) {
+    const controls = document.createElement('div');
+    controls.className = 'attachment-actions';
+    for (const [action, run] of actions) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = t(action);
       button.dataset.fileId = file.id;
+      button.dataset.action = action;
       button.setAttribute('aria-label', t(action) + ' ' + file.name);
       button.addEventListener('click', () => {
         if (button.getAttribute('aria-disabled') === 'true') return;
         button.setAttribute('aria-disabled', 'true');
         void run().finally(() => { button.removeAttribute('aria-disabled'); });
       });
-      row.append(button);
+      controls.append(button);
     }
+    if (controls.childElementCount) row.append(controls);
     return row;
   }
 
@@ -89,17 +102,18 @@ export function createAttachmentPanel({ onQueued, uploadRequest, onHistoryMismat
     try {
       const blob = await downloadAttachment(requestFor(target), file.id);
       if (selection !== target) return;
-      const url = URL.createObjectURL(blob);
-      try {
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = file.name;
-        link.click();
-      } finally {
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
+      downloadBlob(blob, file.name);
     } catch (error) {
       handle(error, target, 'Could not download the attachment.');
+    }
+  }
+
+  async function saveLocalCopy(target, entry) {
+    if (selection !== target) return;
+    try {
+      downloadBlob(entry.file.slice(0, entry.file.size, 'application/octet-stream'), entry.meta.name);
+    } catch (error) {
+      handle(error, target, 'Could not save the local copy.');
     }
   }
 

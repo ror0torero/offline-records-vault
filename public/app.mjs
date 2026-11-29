@@ -6,6 +6,7 @@ import { createAttachmentPanel } from './attachment-panel.mjs';
 import { flushAttachments } from './attachments.mjs';
 import { createHistoryPanel } from './history.mjs';
 import { localizePage, setLanguage, translate as t } from './language.mjs';
+import { downloadBlob } from './download.mjs';
 
 const $ = (id) => document.getElementById(id);
 const languageSelector = localizePage();
@@ -63,6 +64,7 @@ function renderConnection() {
   $('sync').setAttribute('aria-disabled', String(!isOnline() || running));
   $('sign-out').disabled = !navigator.onLine;
   const pending = state.pending.length;
+  $('export-pending').setAttribute('aria-disabled', String(!active || active.exporting));
   if (!isOnline()) {
     setStatus(pending === 0 ? 'Offline · No changes waiting' : t('Offline · {count} waiting to sync', { count: pending }));
   } else if (running) {
@@ -103,6 +105,8 @@ function lock(message = '') {
   retry = 0;
   saving = false;
   $('save').removeAttribute('aria-disabled');
+  $('recovery').open = false;
+  $('export-status').textContent = '';
   simulationOffline = false;
   $('device-credential').value = '';
   showSignIn(message, Boolean(previous));
@@ -118,6 +122,7 @@ async function openWorkspace(session) {
     historyVerified: false,
     historyBlocked: false,
     uploading: false,
+    exporting: false,
   };
   active = context;
   const initial = await context.profile.read();
@@ -427,6 +432,35 @@ $('offline').addEventListener('click', () => {
   void runSync();
 });
 $('sync').addEventListener('click', () => void runSync());
+$('export-pending').addEventListener('click', async () => {
+  const context = active;
+  if (!context || context.exporting) return;
+  context.exporting = true;
+  $('export-pending').setAttribute('aria-disabled', 'true');
+  $('export-status').textContent = '';
+  try {
+    const snapshot = await context.profile.read();
+    if (active !== context) return;
+    const operations = snapshot.pending.map(({ operation }) => operation);
+    if (!operations.length) {
+      $('export-status').textContent = t('No pending edits to export.');
+      return;
+    }
+    const recordIds = new Set(operations.map(({ recordId }) => recordId));
+    const records = projectRecords(snapshot).filter(({ id }) => recordIds.has(id));
+    const contents = { format: 'records-vault-pending-edits', version: 1, operations, records };
+    const date = new Date().toISOString().slice(0, 10);
+    downloadBlob(new Blob([JSON.stringify(contents, null, 2) + '\n'], { type: 'application/json' }),
+      'vault-pending-edits-' + date + '.json');
+    $('export-status').textContent = t('Download requested.');
+  } catch {
+    if (active === context) $('export-status').textContent = t('Could not export pending edits.');
+  } finally {
+    context.exporting = false;
+    if (active === context) $('export-pending').removeAttribute('aria-disabled');
+  }
+});
+
 function handleConnectivity() {
   languageSelector.disabled = privateMode && !navigator.onLine;
   void runSync();

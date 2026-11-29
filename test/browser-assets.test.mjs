@@ -35,7 +35,7 @@ test('both browser shells serve their complete module graphs and the demo worker
         paths.push(new URL(importPath, codeUrl));
       }
     }
-    assert.equal(visited.size, 9);
+    assert.equal(visited.size, 10);
     if (index === 0) {
       const worker = await fetch(new URL('/sw.mjs', entry)).then((response) => response.text());
       for (const path of visited) assert.ok(worker.includes("'" + path + "'"), path);

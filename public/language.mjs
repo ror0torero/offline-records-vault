@@ -1,4 +1,12 @@
 const hindi = {
+  "Recover local changes": "इस डिवाइस के बदलाव वापस पाएँ",
+  "Export saved edits still waiting to sync. The JSON file contains readable record data. Keep it somewhere private.": "सिंक की प्रतीक्षा कर रहे सेव किए गए बदलाव एक्सपोर्ट करें। JSON फ़ाइल में रिकॉर्ड की जानकारी पढ़ी जा सकती है। इसे निजी जगह पर रखें।",
+  "Export pending edits": "बाकी बदलाव एक्सपोर्ट करें",
+  "No pending edits to export.": "एक्सपोर्ट करने के लिए कोई बाकी बदलाव नहीं है।",
+  "Download requested.": "डाउनलोड का अनुरोध भेजा गया।",
+  "Could not export pending edits.": "बाकी बदलाव एक्सपोर्ट नहीं हो सके।",
+  "Save local copy": "इस डिवाइस से कॉपी सेव करें",
+  "Could not save the local copy.": "इस डिवाइस से कॉपी सेव नहीं हो सकी।",
   "Sync paused. The server history changed.": "सिंक रुका हुआ है। सर्वर का इतिहास बदल गया है।",
   "This server has fewer changes than this device has seen.": "इस सर्वर पर इस डिवाइस में देखे गए बदलावों से कम बदलाव हैं।",
   "The server history differs from this device.": "सर्वर का इतिहास इस डिवाइस के इतिहास से अलग है।",

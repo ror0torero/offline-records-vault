@@ -23,6 +23,7 @@ const assets = new Map([
   ['/history.mjs', ['history.mjs', 'text/javascript; charset=utf-8']],
   ['/language.mjs', ['language.mjs', 'text/javascript; charset=utf-8']],
   ['/device-store.mjs', ['device-store.mjs', 'text/javascript; charset=utf-8']],
+  ['/download.mjs', ['download.mjs', 'text/javascript; charset=utf-8']],
   ['/sw.mjs', ['sw.mjs', 'text/javascript; charset=utf-8']],
 ]);
 

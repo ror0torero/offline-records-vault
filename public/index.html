@@ -56,6 +56,13 @@
       </div>
     </section>
 
+    <details id="recovery" class="local-recovery">
+      <summary data-copy>Recover local changes</summary>
+      <p id="export-help" data-copy>Export saved edits still waiting to sync. The JSON file contains readable record data. Keep it somewhere private.</p>
+      <button id="export-pending" type="button" aria-disabled="true" aria-describedby="export-help" data-copy>Export pending edits</button>
+      <p id="export-status" role="status"></p>
+    </details>
+
     <div class="panels">
       <section class="record-panel" aria-labelledby="record-heading">
         <div class="panel-heading">

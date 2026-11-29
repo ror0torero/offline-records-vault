@@ -40,6 +40,12 @@ Record edits can sync while a file is uploading. The attachment panel shows when
 
 Attachment writes from the browser carry its last synced record cursor and digest. If the server has older or divergent record history, it refuses the write and the browser keeps the file queued. After the intended database is available again, **Sync now** checks its history and resumes the upload.
 
+### Recover local changes
+
+Open **Recover local changes** and choose **Export pending edits** to download a readable JSON file with the saved operations still waiting to sync and the device's projected values for the affected records. Use it to review and re-enter changes if the original server history is unavailable. Keep the download private because it contains readable record data.
+
+Choose **Save local copy** next to a queued file to retrieve its original bytes directly from this device. Both downloads preserve the sync queue. They work offline in the demo, and in the private workspace while the current account is still unlocked.
+
 ## Architecture
 
 ```mermaid
@@ -135,6 +141,8 @@ The keyboard test exercises the skip link, visible focus, record editing and sav
 A separate browser test holds a chunk request open, checks that an unrelated record edit reaches the database, then interrupts the request. It retries the upload and verifies the downloaded bytes.
 
 The rollback test reconnects an in-progress upload to an older record history and verifies that the server refuses the chunk. It then reconnects to the intended database and verifies the completed file byte for byte.
+
+The two-device test exports pending edits and downloads a queued file after an offline reload. It verifies the recovered data and confirms that both items can still sync. The private browser test verifies account scoping for these recovery actions.
 
 Automated tests for attachments check the browser client's upload protocol, a lost acknowledgment after a committed chunk, server restart, content verification, cross-account isolation, and SQLite restore. Browser shell tests verify that both entry points serve their module graphs and that the demo service worker covers the public modules.
 

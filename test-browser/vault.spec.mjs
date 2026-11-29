@@ -52,6 +52,24 @@ test('two offline devices preserve edits, resume an attachment after reload, and
     await page.reload();
     await expect(note(page)).toHaveValue('Keep the paper copy');
     await expect(page.getByText(/Waiting to upload/)).toBeVisible();
+    await page.getByText('Recover local changes', { exact: true }).click();
+    const exportButton = page.getByRole('button', { name: 'Export pending edits' });
+    const [editExport] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
+    expect(editExport.suggestedFilename()).toMatch(/^vault-pending-edits-\d{4}-\d{2}-\d{2}\.json$/);
+    const exported = JSON.parse(await readFile(await editExport.path(), 'utf8'));
+    expect(exported.format).toBe('records-vault-pending-edits');
+    expect(exported.version).toBe(1);
+    expect(exported.operations).toHaveLength(1);
+    expect(exported.operations[0].changes.notes.value).toBe('Keep the paper copy');
+    expect(exported.records).toHaveLength(1);
+    expect(exported.records[0].fields.notes.map(({ value }) => value)).toEqual(['Keep the paper copy']);
+    await expect(exportButton).toBeFocused();
+    const [localCopy] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Save local copy Warranty proof.txt' }).click(),
+    ]);
+    expect(localCopy.suggestedFilename()).toBe('Warranty proof.txt');
+    expect(hash(await readFile(await localCopy.path()))).toBe(hash(contents));
 
     await context.setOffline(false);
     await expect(status(second)).toContainText('Up to date');
@@ -364,6 +382,10 @@ test('signing into another account leaves offline edits and attachments with the
     await expect(second.getByText('Add a record to get started.', { exact: true })).toBeVisible();
     await expect(second.getByText(title)).toHaveCount(0);
     await expect(second.getByText('Private proof.txt')).toHaveCount(0);
+    await expect(second.getByRole('button', { name: /Save local copy/ })).toHaveCount(0);
+    await second.getByText('Recover local changes', { exact: true }).click();
+    await second.getByRole('button', { name: 'Export pending edits' }).click();
+    await expect(second.getByRole('status').filter({ hasText: 'No pending edits to export.' })).toBeVisible();
 
     await login(page, a);
     await expect(second.getByRole('heading', { name: 'Open your vault' })).toBeVisible();
