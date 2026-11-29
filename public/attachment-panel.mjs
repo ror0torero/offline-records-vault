@@ -2,7 +2,7 @@ import { describeAttachment, downloadAttachment, listAttachments, retryAttachmen
 import { fetchJson, SyncError } from './sync.mjs';
 import { translate as t } from './language.mjs';
 
-export function createAttachmentPanel({ onQueued, onSessionEnded }) {
+export function createAttachmentPanel({ onQueued, uploadRequest, onHistoryMismatch, onSessionEnded }) {
   const el = (id) => document.getElementById(id);
   const panel = el('attachments');
   const form = el('attachment-form');
@@ -105,12 +105,13 @@ export function createAttachmentPanel({ onQueued, onSessionEnded }) {
 
   async function retry(target, entry) {
     try {
-      await retryAttachment(target.context.profile.uploads, requestFor(target), entry);
+      await retryAttachment(target.context.profile.uploads, uploadRequest(target.context), entry);
       if (selection !== target) return;
       message = '';
       await refresh(false);
       onQueued();
     } catch (error) {
+      if (selection === target && error instanceof SyncError && error.historyMismatch) onHistoryMismatch(target.context);
       handle(error, target, 'Could not retry the attachment.');
     }
   }

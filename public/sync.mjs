@@ -8,7 +8,15 @@ export class SyncError extends Error {
   get retryable() {
     return this.status === 429 || this.status >= 500;
   }
+
+  get historyMismatch() {
+    return this.code === 'cursor_ahead' || this.code === 'history_diverged';
+  }
 }
+
+export const historyHeaders = ({ cursor, cursorDigest }) => cursorDigest
+  ? { 'X-Vault-Cursor': String(cursor), 'X-Vault-Digest': cursorDigest }
+  : {};
 
 export async function fetchJson(path, { responseKind, timeoutMs = 8_000, ...options } = {}) {
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -55,11 +63,7 @@ export async function synchronize(device, { isOnline = () => true, request = fet
     const entry = state.pending.find(({ acknowledgement }) => acknowledgement === undefined);
     if (!entry) break;
     const { operation } = entry;
-    const headers = { 'Content-Type': 'application/json', 'Idempotency-Key': operation.id };
-    if (state.cursorDigest) {
-      headers['X-Vault-Cursor'] = String(state.cursor);
-      headers['X-Vault-Digest'] = state.cursorDigest;
-    }
+    const headers = { 'Content-Type': 'application/json', 'Idempotency-Key': operation.id, ...historyHeaders(state) };
     const receipt = await request('/api/sync', {
       method: 'POST',
       headers,

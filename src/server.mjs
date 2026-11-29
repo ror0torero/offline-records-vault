@@ -155,7 +155,7 @@ export function createVaultServer(store, { log = console.info, findDevice } = {}
         if (method === 'GET') return json(response, 200, await uploads.list(recordAttachments[1]));
         if (method === 'POST') {
           const file = validateAttachment(await readJson(request));
-          return json(response, 200, await uploads.start(recordAttachments[1], file));
+          return json(response, 200, await uploads.start(recordAttachments[1], file, readPrefix(request)));
         }
       }
       const attachmentRoute = pathname.match(/^\/api\/attachments\/([0-9a-f-]{36})(?:\/(complete|chunks\/([0-9]|[1-2][0-9]|3[01])))?$/);
@@ -164,11 +164,11 @@ export function createVaultServer(store, { log = console.info, findDevice } = {}
         if (method === 'GET' && !action) return sendAttachment(response, await uploads.download(id));
         if (method === 'PUT' && index !== undefined) {
           const bytes = await readBody(request, 'application/octet-stream', CHUNK_BYTES);
-          return json(response, 200, await uploads.put(id, Number(index), bytes));
+          return json(response, 200, await uploads.put(id, Number(index), bytes, readPrefix(request)));
         }
-        if (method === 'POST' && action === 'complete') return json(response, 200, await uploads.finish(id));
+        if (method === 'POST' && action === 'complete') return json(response, 200, await uploads.finish(id, readPrefix(request)));
         if (method === 'DELETE' && !action) {
-          await uploads.discard(id);
+          await uploads.discard(id, readPrefix(request));
           return json(response, 200, { status: 'discarded' });
         }
       }

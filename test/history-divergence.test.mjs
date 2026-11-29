@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -57,6 +57,32 @@ test('equal cursors and identical last operations cannot hide divergent earlier 
   await assert.rejects(synchronize(device, { request }), { code: 'history_diverged' });
   assert.deepEqual(state, expected);
   assert.equal(calls.length, 1);
+
+  const bytes = Buffer.from('Keep queued file bytes on the device.');
+  const file = { id: randomUUID(), name: 'proof.txt', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  const collection = '/api/records/' + seedRecordId + '/attachments';
+  const upload = '/api/attachments/' + file.id;
+  const prefix = { 'X-Vault-Cursor': String(originalFeed.cursor), 'X-Vault-Digest': originalFeed.cursorDigest };
+  const commonPrefix = { 'X-Vault-Cursor': '1', 'X-Vault-Digest': originalFeed.events[0].digest };
+  const declare = (history) => request(collection, {
+    method: 'POST', headers: { ...history, 'Content-Type': 'application/json' }, body: JSON.stringify(file),
+  });
+  const sendChunk = (history) => request(upload + '/chunks/0', {
+    method: 'PUT', headers: { ...history, 'Content-Type': 'application/octet-stream' }, body: bytes,
+  });
+  await assert.rejects(declare({ 'X-Vault-Cursor': '1' }), { status: 400, code: 'invalid_sync_prefix' });
+  await assert.rejects(declare(prefix), { status: 409, code: 'history_diverged' });
+  assert.equal((await declare(commonPrefix)).received, 0);
+  await assert.rejects(sendChunk(prefix), { status: 409, code: 'history_diverged' });
+  assert.equal((await declare(commonPrefix)).received, 0);
+  await sendChunk(commonPrefix);
+  await assert.rejects(request(upload + '/complete', {
+    method: 'POST', headers: { ...prefix, 'X-Vault-Cursor': '4' },
+  }), { status: 409, code: 'cursor_ahead' });
+  await assert.rejects(request(upload, { method: 'DELETE', headers: prefix }), { status: 409, code: 'history_diverged' });
+  assert.equal((await declare(commonPrefix)).received, bytes.length);
+  assert.deepEqual(await request(collection), []);
+  assert.equal((await request(upload + '/complete', { method: 'POST', headers: commonPrefix })).completed, true);
 
   const headers = { 'Content-Type': 'application/json', 'Idempotency-Key': queued.id, 'X-Vault-Cursor': '3',
     'X-Vault-Digest': originalFeed.cursorDigest };

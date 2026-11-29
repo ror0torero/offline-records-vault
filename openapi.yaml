@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Offline Records Vault
-  version: 0.9.0
+  version: 0.10.0
   description: Loopback-only API. PostgreSQL mode requires a provisioned device credential or a bound browser session on data routes. SQLite mode serves sample data without credentials.
 servers:
   - url: http://127.0.0.1:4173
@@ -91,14 +91,8 @@ paths:
           description: Same UUID as the operation id. Identical replays return the original receipt.
           required: true
           schema: { type: string, format: uuid }
-        - name: X-Vault-Cursor
-          in: header
-          description: The last observed change sequence. Send with X-Vault-Digest.
-          schema: { type: integer, minimum: 0 }
-        - name: X-Vault-Digest
-          in: header
-          description: The digest for the last observed sequence. Send with X-Vault-Cursor.
-          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
+        - $ref: '#/components/parameters/HistoryCursor'
+        - $ref: '#/components/parameters/HistoryDigest'
       requestBody:
         required: true
         content:
@@ -223,6 +217,9 @@ paths:
       summary: Start or resume an upload
       description: Use the same ID and declaration to resume at the returned byte offset. Incomplete uploads expire after 24 hours.
       security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
+      parameters:
+        - $ref: '#/components/parameters/HistoryCursor'
+        - $ref: '#/components/parameters/HistoryDigest'
       requestBody:
         required: true
         content:
@@ -248,6 +245,9 @@ paths:
       summary: Store one 256 KiB chunk or the remaining bytes
       description: The client sends chunks in order. Repeating identical bytes at an already committed index succeeds.
       security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
+      parameters:
+        - $ref: '#/components/parameters/HistoryCursor'
+        - $ref: '#/components/parameters/HistoryDigest'
       requestBody:
         required: true
         content:
@@ -270,9 +270,14 @@ paths:
     post:
       summary: Verify and publish the immutable attachment
       security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
+      parameters:
+        - $ref: '#/components/parameters/HistoryCursor'
+        - $ref: '#/components/parameters/HistoryDigest'
       responses:
         '200':
           $ref: '#/components/responses/Attachment'
+        '400':
+          $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
         '409':
@@ -300,9 +305,16 @@ paths:
       summary: Discard an incomplete upload
       description: Replaying this request succeeds. Published attachments are immutable.
       security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
+      parameters:
+        - $ref: '#/components/parameters/HistoryCursor'
+        - $ref: '#/components/parameters/HistoryDigest'
       responses:
         '200':
           description: Discard acknowledged
+        '400':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
 components:
   parameters:
     AttachmentId:
@@ -310,6 +322,16 @@ components:
       name: attachmentId
       required: true
       schema: { type: string, format: uuid }
+    HistoryCursor:
+      in: header
+      name: X-Vault-Cursor
+      description: Send with X-Vault-Digest to verify the last observed record sequence. The write returns 409 if this cursor is ahead of the server.
+      schema: { type: integer, minimum: 0 }
+    HistoryDigest:
+      in: header
+      name: X-Vault-Digest
+      description: Send with X-Vault-Cursor. The write returns 409 if the server has a different digest at that sequence.
+      schema: { type: string, pattern: '^[a-f0-9]{64}$' }
   securitySchemes:
     deviceCredential:
       type: http

@@ -1,6 +1,6 @@
 import { distinctValues, fields, historicalChange, projectRecords, valuesFor } from './domain.mjs';
 import { emptyDevice, openDeviceStore } from './device-store.mjs';
-import { fetchJson, SyncError, synchronize } from './sync.mjs';
+import { fetchJson, historyHeaders, SyncError, synchronize } from './sync.mjs';
 import { getSession, profileKey, sessionRequest, signIn } from './session.mjs';
 import { createAttachmentPanel } from './attachment-panel.mjs';
 import { flushAttachments } from './attachments.mjs';
@@ -33,6 +33,8 @@ $('device-' + deviceName).setAttribute('aria-current', 'page');
 const isOnline = () => navigator.onLine && !simulationOffline;
 const attachmentPanel = createAttachmentPanel({
   onQueued: () => void runSync(),
+  uploadRequest,
+  onHistoryMismatch: recheckHistory,
   onSessionEnded: () => lock('The session ended or changed. Saved edits stay on this device.'),
 });
 const historyPanel = createHistoryPanel({
@@ -65,6 +67,8 @@ function renderConnection() {
     setStatus(pending === 0 ? 'Offline · No changes waiting' : t('Offline · {count} waiting to sync', { count: pending }));
   } else if (running) {
     setStatus('Syncing…');
+  } else if (active?.historyBlocked) {
+    setStatus('Sync paused. The server history changed.');
   } else if (retry) {
     setStatus('Connection interrupted · Retrying');
   } else if (pending) {
@@ -112,6 +116,7 @@ async function openWorkspace(session) {
     controller,
     request: session ? sessionRequest(session.id, controller.signal) : undefined,
     historyVerified: false,
+    historyBlocked: false,
     uploading: false,
   };
   active = context;
@@ -336,12 +341,14 @@ async function runSync() {
     await synchronize(context.profile, { isOnline: canSync, request });
     if (active === context) {
       context.historyVerified = canSync();
+      if (context.historyVerified) context.historyBlocked = false;
       retry = 0;
       showError();
     }
   } catch (error) {
     if (active !== context) return;
     context.historyVerified = false;
+    if (error instanceof SyncError && error.historyMismatch) context.historyBlocked = true;
     if (privateMode && error instanceof SyncError && error.status === 401) {
       lock('The session ended or changed. Saved edits stay on this device.');
     } else if (error instanceof SyncError && !error.retryable) {
@@ -374,6 +381,18 @@ async function finishSync(context, delay) {
   if (isOnline() && delay !== null) nextSync = setTimeout(() => void runSync(), delay);
 }
 
+function uploadRequest(context) {
+  const request = context.request ?? fetchJson;
+  return (path, options = {}) => request(path, { ...options, headers: { ...options.headers, ...historyHeaders(state) } });
+}
+
+function recheckHistory(context) {
+  if (active !== context) return;
+  context.historyVerified = false;
+  context.historyBlocked = true;
+  void runSync();
+}
+
 async function runUploads(context) {
   const canUpload = () => active === context && context.historyVerified && isOnline();
   if (!canUpload()) return;
@@ -381,13 +400,15 @@ async function runUploads(context) {
   attachmentPanel.setUploadStatus('Uploading attachments.');
   let interrupted = false;
   try {
-    await flushAttachments(context.profile.uploads, context.request ?? fetchJson, canUpload, {
+    await flushAttachments(context.profile.uploads, uploadRequest(context), canUpload, {
       hasRecord: (id) => Object.hasOwn(state.records, id),
     });
   } catch (error) {
     if (active !== context) return;
     if (privateMode && error instanceof SyncError && error.status === 401) {
       lock('The session ended or changed. Saved edits stay on this device.');
+    } else if (error instanceof SyncError && error.historyMismatch) {
+      recheckHistory(context);
     } else {
       interrupted = canUpload();
     }

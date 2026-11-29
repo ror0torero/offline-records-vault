@@ -55,7 +55,7 @@ export function attachmentStore({ accountId, namespace, read, write }) {
         WHERE account_id = ? AND record_id = ? AND completed_at IS NOT NULL ORDER BY created_at, id`, [...owner, recordId]];
       return rows.map(publicState);
     }),
-    start: (recordId, file) => write(function* () {
+    start: (recordId, file, prefix) => write(function* () {
       const now = Date.now();
       yield [`DELETE FROM ${uploads} WHERE account_id = ? AND completed_at IS NULL AND created_at <= ?`, [...owner, now - LIFETIME_MS]];
       const [previous] = yield [`SELECT ${selectFields} FROM ${uploads} WHERE account_id = ? AND id = ?`, [...owner, file.id]];
@@ -75,8 +75,8 @@ export function attachmentStore({ accountId, namespace, read, write }) {
       yield [`INSERT INTO ${uploads} (account_id, id, record_id, name, size, sha256, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)`, [...owner, file.id, recordId, file.name, file.size, file.sha256, now]];
       return publicState(yield* find(file.id));
-    }),
-    put: (id, index, bytes) => write(function* () {
+    }, prefix),
+    put: (id, index, bytes, prefix) => write(function* () {
       const upload = yield* find(id);
       if (upload.completed_at === null && Number(upload.created_at) <= Date.now() - LIFETIME_MS) throw faults.missing();
       const offset = index * CHUNK_BYTES;
@@ -98,8 +98,8 @@ export function attachmentStore({ accountId, namespace, read, write }) {
       yield [`INSERT INTO ${chunks} (account_id, attachment_id, chunk_number, bytes) VALUES (?, ?, ?, ?)`, [...owner, id, index, bytes]];
       yield [`UPDATE ${uploads} SET received = ? WHERE account_id = ? AND id = ?`, [offset + bytes.length, ...owner, id]];
       return publicState({ ...upload, received: offset + bytes.length });
-    }),
-    finish: (id) => write(function* () {
+    }, prefix),
+    finish: (id, prefix) => write(function* () {
       const upload = yield* find(id);
       if (upload.completed_at !== null) return publicState(upload);
       if (Number(upload.created_at) <= Date.now() - LIFETIME_MS) throw faults.missing();
@@ -117,15 +117,15 @@ export function attachmentStore({ accountId, namespace, read, write }) {
       const now = Date.now();
       yield [`UPDATE ${uploads} SET completed_at = ? WHERE account_id = ? AND id = ?`, [now, ...owner, id]];
       return publicState({ ...upload, completed_at: now });
-    }),
+    }, prefix),
     download: (id) => read(function* () {
       const upload = yield* find(id);
       if (upload.completed_at === null) throw faults.missing();
       const rows = yield [`SELECT bytes FROM ${chunks} WHERE account_id = ? AND attachment_id = ? ORDER BY chunk_number`, [...owner, id]];
       return { name: upload.name, bytes: Buffer.concat(rows.map((row) => row.bytes)) };
     }),
-    discard: (id) => write(function* () {
+    discard: (id, prefix) => write(function* () {
       yield [`DELETE FROM ${uploads} WHERE account_id = ? AND id = ? AND completed_at IS NULL`, [...owner, id]];
-    }),
+    }, prefix),
   };
 }

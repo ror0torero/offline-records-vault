@@ -103,25 +103,33 @@ export async function grantRuntimeRole(pool, name) {
   });
 }
 
-export function createPostgresStore(pool) {
-  async function digestAt(client, accountId, sequence) {
-    if (sequence === 0) return emptyDigest;
-    const { rows: [row] } = await client.query(
-      'SELECT digest FROM vault.change_digests WHERE account_id = $1 AND seq = $2',
-      [accountId, sequence],
-    );
-    return row?.digest;
-  }
+async function digestAt(client, accountId, sequence) {
+  if (sequence === 0) return emptyDigest;
+  const { rows: [row] } = await client.query(
+    'SELECT digest FROM vault.change_digests WHERE account_id = $1 AND seq = $2',
+    [accountId, sequence],
+  );
+  return row?.digest;
+}
 
+// The account lock lasts through commit and serializes record and attachment writes.
+async function lockAccountHead(client, accountId) {
+  const { rows: [account] } = await client.query('SELECT head FROM vault.accounts WHERE id = $1 FOR UPDATE', [accountId]);
+  if (!account) throw new RequestError(401, 'device_unauthorized', 'The vault account is unavailable.');
+  return Number(account.head);
+}
+
+async function verifyWritePrefix(client, accountId, head, prefix) {
+  if (prefix) verifyPrefix(prefix.cursor, head, prefix.digest, await digestAt(client, accountId, prefix.cursor));
+}
+
+export function createPostgresStore(pool) {
   async function write(accountId, operation, prefix) {
     const payload = JSON.stringify(operation);
     const fingerprint = createHash('sha256').update(payload).digest('hex');
     return withTransaction(pool, async (client) => {
-      // This row lock lasts through commit. Each account therefore publishes its cursors in commit order.
-      const { rows: [account] } = await client.query('SELECT head FROM vault.accounts WHERE id = $1 FOR UPDATE', [accountId]);
-      if (!account) throw new RequestError(401, 'device_unauthorized', 'The vault account is unavailable.');
-      const head = Number(account.head);
-      if (prefix) verifyPrefix(prefix.cursor, head, prefix.digest, await digestAt(client, accountId, prefix.cursor));
+      const head = await lockAccountHead(client, accountId);
+      await verifyWritePrefix(client, accountId, head, prefix);
 
       const { rows: [previous] } = await client.query(
         'SELECT seq, fingerprint FROM vault.changes WHERE account_id = $1 AND operation_id = $2',
@@ -293,8 +301,9 @@ function postgresAttachments(pool, accountId) {
     accountId,
     namespace: 'vault.',
     read: (operation) => run(pool, operation),
-    write: (operation) => withTransaction(pool, async (client) => {
-      await client.query('SELECT id FROM vault.accounts WHERE id = $1 FOR UPDATE', [accountId]);
+    write: (operation, prefix) => withTransaction(pool, async (client) => {
+      const head = await lockAccountHead(client, accountId);
+      await verifyWritePrefix(client, accountId, head, prefix);
       return run(client, operation);
     }),
   });

@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { credentialDigest } from '../src/authorization.mjs';
 import { createPostgresStore, issueDevice, migrate, openPostgresPool } from '../src/postgres-store.mjs';
 import { createVaultServer } from '../src/server.mjs';
-import { openStore } from '../src/store.mjs';
+import { openStore, seedRecordId } from '../src/store.mjs';
 import { privateFixture } from '../test-support/private-fixture.mjs';
 
 async function serve(server) {
@@ -232,6 +232,62 @@ test('a stalled attachment leaves record sync available and can retry without lo
     interruptChunk.resolve();
     await stop(server);
     store.close();
+  }
+});
+
+test('a queued file survives a server rollback between upload requests', async ({ page }) => {
+  const original = openStore(':memory:', { seed: true });
+  const restored = openStore(':memory:', { seed: true });
+  let current = original;
+  const server = createVaultServer({
+    pull: (after, digest) => current.pull(after, digest),
+    get attachments() { return current.attachments; },
+  });
+  try {
+    const noteVersion = original.pull(0).events[0].record.fields.notes[0].id;
+    original.write({
+      id: randomUUID(), recordId: seedRecordId, kind: 'edit',
+      changes: { notes: { observed: [noteVersion], value: 'Save after the backup' } },
+    });
+    const origin = await serve(server);
+    await page.goto(origin);
+    await expect(note(page)).toHaveValue('Save after the backup');
+    await expect(status(page)).toContainText('Up to date');
+
+    const name = 'Keep through rollback.txt';
+    const contents = Buffer.from('A queued file must stay with the expected record history.');
+    let declaration;
+    await page.route('**/api/attachments/*/chunks/0', async (route) => {
+      const id = new URL(route.request().url()).pathname.split('/')[3];
+      declaration = { id, name, size: contents.length, sha256: hash(contents) };
+      restored.attachments.start(seedRecordId, declaration);
+      current = restored;
+      await route.continue();
+    }, { times: 1 });
+    const rejectedChunk = page.waitForResponse((response) =>
+      response.request().method() === 'PUT' && response.url().endsWith('/chunks/0'));
+    await page.getByLabel(/Choose a file/).setInputFiles({ name, mimeType: 'text/plain', buffer: contents });
+    await page.getByRole('button', { name: 'Add attachment' }).click();
+    const response = await rejectedChunk;
+    expect(response.status()).toBe(409);
+    expect((await response.json()).code).toBe('cursor_ahead');
+    await expect(page.locator('#notification')).toContainText('This server has fewer changes than this device has seen.');
+    await expect(status(page)).toContainText('Sync paused');
+    await expect(page.getByText(/Waiting to upload/)).toBeVisible();
+    expect(restored.attachments.start(seedRecordId, declaration).received).toBe(0);
+
+    current = original;
+    await page.getByRole('button', { name: 'Sync now' }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Download ' + name }).click(),
+    ]);
+    expect(hash(await readFile(await download.path()))).toBe(hash(contents));
+    expect(restored.attachments.list(seedRecordId)).toEqual([]);
+  } finally {
+    await stop(server);
+    original.close();
+    restored.close();
   }
 });
 

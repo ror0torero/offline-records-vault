@@ -116,11 +116,16 @@ try {
   assert.deepEqual(await recovered.attachments.list(create.recordId), await original.attachments.list(create.recordId));
   assert.deepEqual((await recovered.attachments.download(file.id)).bytes, bytes);
   assert.deepEqual(await targetStore.findDevice(digest), { accountId: account, deviceId: device });
-  assert.equal((await original.pull(0)).cursor, before.cursor + 1);
+  const after = await original.pull(before.cursor, before.cursorDigest);
+  assert.equal(after.cursor, before.cursor + 1);
+  const pending = { ...file, id: randomUUID(), name: 'Pending after backup.txt' };
+  const prefix = { cursor: after.cursor, digest: after.cursorDigest };
+  await assert.rejects(recovered.attachments.start(create.recordId, pending, prefix), { code: 'cursor_ahead' });
+  assert.equal((await original.attachments.start(create.recordId, pending, prefix)).received, 0);
 
   console.log(JSON.stringify({
     archiveBytes: (await stat(archive)).size, dumpMs, restoreAndVerificationMs: Math.round(performance.now() - restoreStarted),
-    recoveredRecords: 1, verifiedAttachmentBytes: bytes.length, verifiedReceipts: 1,
+    recoveredRecords: 1, verifiedAttachmentBytes: bytes.length, verifiedReceipts: 1, rejectedStaleUploads: 1,
   }, null, 2));
 } finally {
   try {

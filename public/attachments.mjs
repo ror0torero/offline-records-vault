@@ -48,7 +48,7 @@ export async function flushAttachments(queue, request, online, { hasRecord = () 
       if (!status.completed) status = await request(base + '/complete', { method: 'POST' });
       if (status.completed && online()) await queue.remove(meta.id);
     } catch (cause) {
-      if (!(cause instanceof SyncError) || cause.retryable || cause.status === 401) throw cause;
+      if (!(cause instanceof SyncError) || cause.retryable || cause.status === 401 || cause.historyMismatch) throw cause;
       await queue.markError(meta.id, cause.message, cause.code);
     }
   }

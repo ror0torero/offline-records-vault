@@ -65,10 +65,18 @@ test('PostgreSQL commits cursors in order and isolates accounts, receipts, and d
   const bytes = Buffer.from('PostgreSQL resume');
   const file = { id: randomUUID(), name: 'resume.txt', size: bytes.length,
     sha256: createHash('sha256').update(bytes).digest('hex') };
-  assert.equal((await a.attachments.start(create.recordId, file)).received, 0);
-  await a.attachments.put(file.id, 0, bytes);
-  assert.equal((await a.attachments.start(create.recordId, file)).received, bytes.length);
-  assert.equal((await a.attachments.finish(file.id)).completed, true);
+  const valid = { cursor: 1, digest: (await a.pull(0)).cursorDigest };
+  const divergent = { cursor: 1, digest: (await b.pull(0)).cursorDigest };
+  await assert.rejects(a.attachments.start(create.recordId, file, divergent), { code: 'history_diverged' });
+  assert.equal((await a.attachments.start(create.recordId, file, valid)).received, 0);
+  await assert.rejects(a.attachments.put(file.id, 0, bytes, divergent), { code: 'history_diverged' });
+  assert.equal((await a.attachments.start(create.recordId, file, valid)).received, 0);
+  await a.attachments.put(file.id, 0, bytes, valid);
+  await assert.rejects(a.attachments.discard(file.id, divergent), { code: 'history_diverged' });
+  assert.equal((await a.attachments.start(create.recordId, file, valid)).received, bytes.length);
+  await assert.rejects(a.attachments.finish(file.id, { ...valid, cursor: 2 }), { code: 'cursor_ahead' });
+  assert.deepEqual(await a.attachments.list(create.recordId), []);
+  assert.equal((await a.attachments.finish(file.id, valid)).completed, true);
   assert.deepEqual((await a.attachments.download(file.id)).bytes, bytes);
   assert.deepEqual(await b.attachments.list(create.recordId), []);
   await assert.rejects(b.attachments.download(file.id), { code: 'attachment_not_found' });
@@ -199,14 +207,16 @@ test('the dedicated PostgreSQL runtime login can sync and upload without adminis
     };
     const receipt = await vault.write(operation);
     assert.equal(receipt.sequence, 1);
-    assert.equal((await vault.pull(0)).events[0].operationId, operation.id);
+    const feed = await vault.pull(0);
+    assert.equal(feed.events[0].operationId, operation.id);
     assert.equal((await vault.history(operation.recordId)).length, 1);
     const content = Buffer.from('Synthetic attachment');
     const file = { id: randomUUID(), name: 'Test.txt', size: content.length,
       sha256: createHash('sha256').update(content).digest('hex') };
-    await vault.attachments.start(operation.recordId, file);
-    await vault.attachments.put(file.id, 0, content);
-    await vault.attachments.finish(file.id);
+    const prefix = { cursor: feed.cursor, digest: feed.cursorDigest };
+    await vault.attachments.start(operation.recordId, file, prefix);
+    await vault.attachments.put(file.id, 0, content, prefix);
+    await vault.attachments.finish(file.id, prefix);
     assert.deepEqual((await vault.attachments.download(file.id)).bytes, content);
     const abandoned = { ...file, id: randomUUID() };
     await vault.attachments.start(operation.recordId, abandoned);

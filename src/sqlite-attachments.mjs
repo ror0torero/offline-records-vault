@@ -1,6 +1,6 @@
 import { attachmentStore } from './attachments.mjs';
 
-export function installSqliteAttachments(db) {
+export function installSqliteAttachments(db, verifyWritePrefix) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS attachments (
       account_id TEXT NOT NULL,
@@ -37,9 +37,10 @@ export function installSqliteAttachments(db) {
     return result.value;
   }
 
-  function write(operation) {
+  function write(operation, prefix) {
     db.exec('BEGIN IMMEDIATE');
     try {
+      verifyWritePrefix(prefix);
       const value = read(operation);
       db.exec('COMMIT');
       return value;

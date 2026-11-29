@@ -1,6 +1,6 @@
 # ADR 005 · Detect divergent restored history
 
-**Status** Implemented. SQLite recovery and the HTTP preconditions passed locally. PostgreSQL migration and runtime tests require a live database.
+**Status** Implemented and verified against SQLite and PostgreSQL 18.
 
 A change cursor is a sequence number. Restoring a backup and accepting different changes can reuse that sequence. A device using that cursor could skip changes or send an edit based on a different history.
 
@@ -8,4 +8,6 @@ For each committed record operation, store a SHA-256 digest of the prior digest 
 
 The prefix allows a device to sync if the server has extended the same history. It pauses when the server is shorter or has a different history, including when both histories end with the same operation. Sync preserves pending edits when it pauses. An administrator can reopen the intended copy and reconcile pending edits manually.
 
-The migration backfills existing journal rows without changing their sequences. Existing clients establish a digest on their first upgraded sync. The digest covers the record operation journal. Attachment integrity is handled by its separate file checksum.
+The migration backfills existing journal rows without changing their sequences. Existing clients establish a digest on their first upgraded sync. Attachment declarations, chunks, completion, and discard can carry the same record-history prefix. Both stores verify the prefix inside the attachment write transaction. The browser pauses and retains queued bytes if a write reports different record history.
+
+The prefix covers the record operation journal. A backup with the same journal can contain a different set of attachments. File checksums verify attachment contents, while backup and restore drills verify that published attachments are included.

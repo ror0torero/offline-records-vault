@@ -91,13 +91,17 @@ export function openStore(path, { seed = false } = {}) {
     throw error;
   }
 
+  function verifyWritePrefix(prefix, head) {
+    if (prefix) verifyPrefix(prefix.cursor, head ?? readHead.get().head, prefix.digest, digestAt(prefix.cursor));
+  }
+
   function write(operation, prefix) {
     const payload = JSON.stringify(operation);
     const fingerprint = createHash('sha256').update(payload).digest('hex');
     db.exec('BEGIN IMMEDIATE');
     try {
       const head = readHead.get().head;
-      if (prefix) verifyPrefix(prefix.cursor, head, prefix.digest, digestAt(prefix.cursor));
+      verifyWritePrefix(prefix, head);
       const previous = receiptQuery.get(operation.id);
       if (previous && previous.fingerprint !== fingerprint) {
         throw new RequestError(409, 'idempotency_conflict', 'This operation key was already used for different data.');
@@ -137,7 +141,7 @@ export function openStore(path, { seed = false } = {}) {
   if (seed) write(seedOperation);
 
   return {
-    attachments: installSqliteAttachments(db),
+    attachments: installSqliteAttachments(db, verifyWritePrefix),
     write,
     pull(after, expectedDigest) {
       const highWaterMark = readHead.get().head;

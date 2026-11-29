@@ -1,4 +1,4 @@
-const cacheName = 'vault-shell-v8';
+const cacheName = 'vault-shell-v9';
 const shell = ['/', '/styles.css', '/app.mjs', '/domain.mjs', '/device-store.mjs', '/sync.mjs', '/session.mjs',
   '/attachments.mjs', '/attachment-panel.mjs', '/history.mjs', '/language.mjs'];
 

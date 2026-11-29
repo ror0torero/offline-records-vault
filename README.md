@@ -38,6 +38,8 @@ The client resumes from the server's next committed byte offset after an interru
 
 Record edits can sync while a file is uploading. The attachment panel shows when uploads are active or interrupted. After a temporary upload failure, the browser tries again on the next successful record sync. **Sync now** can start that check immediately.
 
+Attachment writes from the browser carry its last synced record cursor and digest. If the server has older or divergent record history, it refuses the write and the browser keeps the file queued. After the intended database is available again, **Sync now** checks its history and resumes the upload.
+
 ## Architecture
 
 ```mermaid
@@ -132,11 +134,13 @@ The keyboard test exercises the skip link, visible focus, record editing and sav
 
 A separate browser test holds a chunk request open, checks that an unrelated record edit reaches the database, then interrupts the request. It retries the upload and verifies the downloaded bytes.
 
+The rollback test reconnects an in-progress upload to an older record history and verifies that the server refuses the chunk. It then reconnects to the intended database and verifies the completed file byte for byte.
+
 Automated tests for attachments check the browser client's upload protocol, a lost acknowledgment after a committed chunk, server restart, content verification, cross-account isolation, and SQLite restore. Browser shell tests verify that both entry points serve their module graphs and that the demo service worker covers the public modules.
 
 ### PostgreSQL backup and restore drill
 
-Set `VAULT_DRILL_SOURCE_URL` and `VAULT_DRILL_TARGET_URL` to two separate **disposable empty databases** on localhost. Put `pg_dump` and `pg_restore` on your path or set `VAULT_PG_BIN` to their directory. Run `npm run test:recovery`. The drill seeds a synthetic record, backs it up, edits the source after the backup, and restores into the target. It verifies the earlier record and history, the exact attachment bytes, the original write receipt, and the device registration. It removes the synthetic schemas after the run.
+Set `VAULT_DRILL_SOURCE_URL` and `VAULT_DRILL_TARGET_URL` to two separate **disposable empty databases** on localhost. Put `pg_dump` and `pg_restore` on your path or set `VAULT_PG_BIN` to their directory. Run `npm run test:recovery`. The drill seeds a synthetic record, backs it up, edits the source after the backup, and restores into the target. It verifies the earlier record and history, the exact attachment bytes, the original write receipt, and the device registration. It also verifies that the restored database rejects an upload carrying the newer record cursor. It removes the synthetic schemas after the run.
 
 ### Performance and observability
 

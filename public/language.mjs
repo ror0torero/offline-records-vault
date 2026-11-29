@@ -1,4 +1,7 @@
 const hindi = {
+  "Sync paused. The server history changed.": "सिंक रुका हुआ है। सर्वर का इतिहास बदल गया है।",
+  "This server has fewer changes than this device has seen.": "इस सर्वर पर इस डिवाइस में देखे गए बदलावों से कम बदलाव हैं।",
+  "The server history differs from this device.": "सर्वर का इतिहास इस डिवाइस के इतिहास से अलग है।",
   "Uploading attachments.": "अटैचमेंट अपलोड हो रहे हैं।",
   "Upload interrupted. The file stays on this device and will retry.": "अपलोड रुक गया। फ़ाइल इस डिवाइस पर रहेगी और अपलोड अपने आप फिर से शुरू होगा।",
   "Language": "भाषा",
