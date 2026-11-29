@@ -77,6 +77,32 @@ export async function openPostgresStore(connectionString) {
   return createPostgresStore(await openPostgresPool(connectionString));
 }
 
+export async function grantRuntimeRole(pool, name) {
+  if (typeof name !== 'string' || !/^[a-z_][a-z0-9_]{0,62}$/.test(name)) {
+    throw new Error('Use an existing lowercase PostgreSQL role name.');
+  }
+  const role = '"' + name + '"';
+  await withTransaction(pool, async (client) => {
+    const { rows: [candidate] } = await client.query(`
+      SELECT rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls
+        OR pg_has_role(candidate.oid, namespace.nspowner, 'MEMBER')) AS eligible
+      FROM pg_roles AS candidate CROSS JOIN pg_namespace AS namespace
+      WHERE candidate.rolname = $1 AND namespace.nspname = 'vault'
+    `, [name]);
+    if (!candidate?.eligible) throw new Error('Use a dedicated login role without administrator privileges after migrating.');
+    await client.query(`
+      GRANT USAGE ON SCHEMA vault TO ${role};
+      GRANT SELECT, UPDATE (head) ON vault.accounts TO ${role};
+      GRANT SELECT (id, account_id, credential_digest, expires_at, revoked_at) ON vault.devices TO ${role};
+      GRANT SELECT, INSERT, DELETE ON vault.browser_sessions TO ${role};
+      GRANT SELECT, INSERT, UPDATE (snapshot) ON vault.records TO ${role};
+      GRANT SELECT, INSERT ON vault.changes, vault.field_versions, vault.change_digests TO ${role};
+      GRANT SELECT, INSERT, DELETE, UPDATE (received, completed_at) ON vault.attachments TO ${role};
+      GRANT SELECT, INSERT ON vault.attachment_chunks TO ${role};
+    `);
+  });
+}
+
 export function createPostgresStore(pool) {
   async function digestAt(client, accountId, sequence) {
     if (sequence === 0) return emptyDigest;

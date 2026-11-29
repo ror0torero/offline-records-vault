@@ -1,11 +1,23 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { credentialDigest } from './authorization.mjs';
-import { issueDevice, migrate, openPostgresPool, revokeDevice } from './postgres-store.mjs';
+import { grantRuntimeRole, issueDevice, migrate, openPostgresPool, revokeDevice } from './postgres-store.mjs';
 import { isUuid } from './validation.mjs';
 
 const [, , command, action, first, second] = process.argv;
 
 async function run() {
+  if (command === 'grant-runtime') {
+    if (!action || first) throw new Error('Usage: npm run db:grant-runtime -- <existing-role>');
+    const pool = await openPostgresPool(process.env.VAULT_DATABASE_URL);
+    try {
+      await grantRuntimeRole(pool, action);
+      console.log('Vault runtime privileges granted.');
+    } finally {
+      await pool.end();
+    }
+    return;
+  }
+
   if (command === 'migrate' || command === 'rollback') {
     if (action) throw new Error('Use npm run ' + (command === 'migrate' ? 'db:migrate' : 'db:rollback'));
     const pool = await openPostgresPool(process.env.VAULT_DATABASE_URL);

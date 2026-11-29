@@ -101,6 +101,12 @@ Invoke-RestMethod 'http://127.0.0.1:4173/api/sync?after=0' `
 
 Use the [OpenAPI specification](openapi.yaml) for write requests. The server binds to loopback. The two modes have separate databases. The migration rollback removes the entire vault schema and its data. Use it with a disposable database during verification. See [ADR 002](docs/adr-002-account-scoping.md) for account boundaries and cursor ordering.
 
+### Dedicated PostgreSQL runtime role
+
+Run migrations and device administration with the database owner connection. Have a database administrator provision a fresh login role for the application without administrative privileges or inherited grants. With the owner connection still in `VAULT_DATABASE_URL`, run `npm run db:grant-runtime -- vault_runtime`, using the name of that login role. Set the app's `VAULT_DATABASE_URL` to the runtime connection before starting it. Keep the owner connection separate for maintenance.
+
+The runtime role can serve sessions, sync, history, and attachments. Database grants reserve device administration and schema changes for the owner. The API enforces account isolation for user requests.
+
 ## SQLite backup and restore drill
 
 The snapshot command takes a consistent SQLite backup, checks its integrity, and publishes a new file in an existing directory on a filesystem supporting hard links. It refuses to overwrite an existing file.
@@ -116,11 +122,15 @@ For a restore drill, start a separate demo on a fresh origin with `VAULT_DATABAS
 
 Run `npm test` from the project directory to verify the domain logic, SQLite persistence, recovery, and HTTP API. The suite covers reconnect order, concurrent edits, stale conflict resolution, restart persistence, receipt replay, invalid ancestry, pagination, input validation, and account scoping at the API boundary.
 
-The PostgreSQL suite requires `VAULT_TEST_DATABASE_URL` pointing to a **disposable empty database** and the PostgreSQL driver installed. The suite creates and rolls back the vault schema. It checks cursor publication, account isolation, credential expiry and revocation, attachment integrity, and migration of history digests. The CI workflow sets up a disposable PostgreSQL 18 service. The latest local run skipped these live database tests.
+The PostgreSQL suite requires `VAULT_TEST_DATABASE_URL` pointing to a **disposable empty database**. Its test login needs to be able to create a role for the runtime grants test. The suite creates and rolls back the vault schema. It checks cursor publication, account isolation, credential expiry and revocation, attachment integrity, history-digest migration, and restricted runtime grants. CI provides a disposable PostgreSQL 18 service.
 
-The demo browser smoke check verified that a queued edit survives a reload, both versions appear after reconnecting, and the selected resolution reaches both devices. The private browser smoke check used synthetic accounts with a SQLite-backed test fixture. An offline edit created in one account survived sign-out, remained hidden from the second account, and synced when the first device signed back in. The live PostgreSQL session store needs its own integration run.
+Run `npm ci`, then `npx playwright install chromium` and `npm run test:browser`. Set `VAULT_BROWSER_CHANNEL=msedge` to use an installed Microsoft Edge. To exercise the private browser flow against PostgreSQL, set `VAULT_BROWSER_DATABASE_URL` to a **disposable empty database**. The browser tests cover offline reload, conflicting edits, a byte-for-byte attachment round trip, version recovery, Hindi at a narrow viewport, and account switching. Both tests passed in Edge on Windows with PostgreSQL 18 for the private flow.
 
 Automated tests for attachments check the browser client's upload protocol, a lost acknowledgment after a committed chunk, server restart, content verification, cross-account isolation, and SQLite restore. Browser shell tests verify that both entry points serve their module graphs and that the demo service worker covers the public modules.
+
+### PostgreSQL backup and restore drill
+
+Set `VAULT_DRILL_SOURCE_URL` and `VAULT_DRILL_TARGET_URL` to two separate **disposable empty databases** on localhost. Put `pg_dump` and `pg_restore` on your path or set `VAULT_PG_BIN` to their directory. Run `npm run test:recovery`. The drill seeds a synthetic record, backs it up, edits the source after the backup, and restores into the target. It verifies the earlier record and history, the exact attachment bytes, the original write receipt, and the device registration. It removes the synthetic schemas after the run.
 
 ### Performance and observability
 
@@ -130,6 +140,6 @@ See the [benchmark workload and measured results](docs/benchmark.md). Run `npm r
 
 This release is a loopback development build with synthetic data.
 
-1. **Database and identity.** Exercise the PostgreSQL path in CI, add OIDC-backed browser sessions, use least-privilege database roles, and run a PostgreSQL restore drill.
-2. **Attachments and recovery.** Measure attachment throughput with representative workloads. A larger deployment needs object storage, scheduled cleanup, and a recovery drill that verifies both metadata and file bytes.
-3. **Release validation.** Run the Docker Compose smoke job, verify the localized UI with screen readers and keyboard navigation, test low-bandwidth use, and run staging and rollback drills. The browser attachment and version-recovery interactions also need a full browser pass.
+1. **Database and identity.** Run the CI workflow on a hosted branch and verify OIDC-backed browser sessions for a public deployment.
+2. **Attachments and recovery.** Measure attachment throughput with representative workloads. A larger deployment needs object storage, scheduled cleanup, and a recovery drill that covers the deployed storage.
+3. **Release validation.** Run the Docker Compose smoke job, verify the localized UI with screen readers and keyboard navigation, test low-bandwidth use, and run staging and rollback drills.

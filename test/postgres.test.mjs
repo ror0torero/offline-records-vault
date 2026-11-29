@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { credentialDigest } from '../src/authorization.mjs';
 import { emptyDigest, nextDigest } from '../src/sync-digest.mjs';
-import { createPostgresStore, issueDevice, migrate, openPostgresPool, revokeDevice } from '../src/postgres-store.mjs';
+import { createPostgresStore, grantRuntimeRole, issueDevice, migrate, openPostgresPool, revokeDevice } from '../src/postgres-store.mjs';
 
 const connectionString = process.env.VAULT_TEST_DATABASE_URL;
 
@@ -143,4 +143,90 @@ test('migration upgrades the previous PostgreSQL schema without changing existin
   assert.equal(feed.events[0].operationId, operationId);
   assert.equal(feed.cursorDigest, nextDigest(emptyDigest, fingerprint));
   assert.equal(await migrate(pool, 'down'), true);
+});
+
+test('the dedicated PostgreSQL runtime login can sync and upload without administrator privileges', {
+  skip: !connectionString && 'Set VAULT_TEST_DATABASE_URL to a disposable empty database.',
+}, async () => {
+  const admin = await openPostgresPool(connectionString);
+  const name = 'vault_runtime_' + randomBytes(6).toString('hex');
+  const secret = randomBytes(32).toString('hex');
+  let roleCreated = false;
+  let migrated = false;
+  let runtimePool;
+  try {
+    const { rows: [{ existing, login }] } = await admin.query(
+      "SELECT to_regnamespace('vault') AS existing, current_user AS login",
+    );
+    assert.equal(existing, null, 'Use an empty database for the privilege test.');
+    migrated = await migrate(admin, 'up');
+    assert.equal(migrated, true);
+    if (/^[a-z_][a-z0-9_]{0,62}$/.test(login)) {
+      await assert.rejects(grantRuntimeRole(admin, login), /dedicated login role/);
+    }
+    // The name and password are fresh hexadecimal values generated for this disposable test cluster.
+    await admin.query('CREATE ROLE "' + name + '" LOGIN PASSWORD \'' + secret + '\'');
+    roleCreated = true;
+    await grantRuntimeRole(admin, name);
+    await grantRuntimeRole(admin, name);
+
+    const accountId = randomUUID();
+    const deviceId = randomUUID();
+    const tokenDigest = credentialDigest(randomBytes(32));
+    await issueDevice(admin, { accountId, deviceId, newAccount: true, label: 'Runtime test', digest: tokenDigest });
+    const runtimeUrl = new URL(connectionString);
+    runtimeUrl.username = name;
+    runtimeUrl.password = secret;
+    runtimePool = await openPostgresPool(runtimeUrl.href);
+    const store = createPostgresStore(runtimePool);
+    await store.ready();
+    assert.deepEqual(await store.findDevice(tokenDigest), { accountId, deviceId });
+
+    const sessionDigest = credentialDigest(randomBytes(32));
+    const session = await store.startBrowserSession({ id: randomUUID(), digest: sessionDigest,
+      deviceDigest: tokenDigest, previousDigest: null, duration: 3600 });
+    assert.equal(session.accountId, accountId);
+    await store.endBrowserSession(sessionDigest);
+    assert.equal(await store.findBrowserSession(sessionDigest), null);
+
+    const vault = store.forAccount(accountId);
+    const operation = {
+      id: randomUUID(), recordId: randomUUID(), kind: 'create',
+      changes: {
+        title: { observed: [], value: 'Runtime test' }, notes: { observed: [], value: '' },
+        renewalDate: { observed: [], value: null },
+      },
+    };
+    const receipt = await vault.write(operation);
+    assert.equal(receipt.sequence, 1);
+    assert.equal((await vault.pull(0)).events[0].operationId, operation.id);
+    assert.equal((await vault.history(operation.recordId)).length, 1);
+    const content = Buffer.from('Synthetic attachment');
+    const file = { id: randomUUID(), name: 'Test.txt', size: content.length,
+      sha256: createHash('sha256').update(content).digest('hex') };
+    await vault.attachments.start(operation.recordId, file);
+    await vault.attachments.put(file.id, 0, content);
+    await vault.attachments.finish(file.id);
+    assert.deepEqual((await vault.attachments.download(file.id)).bytes, content);
+    const abandoned = { ...file, id: randomUUID() };
+    await vault.attachments.start(operation.recordId, abandoned);
+    await vault.attachments.put(abandoned.id, 0, content);
+    await vault.attachments.discard(abandoned.id);
+    await assert.rejects(vault.attachments.finish(abandoned.id), { code: 'attachment_not_found' });
+
+    await assert.rejects(runtimePool.query('UPDATE vault.devices SET revoked_at = now() WHERE id = $1', [deviceId]),
+      { code: '42501' });
+    await assert.rejects(runtimePool.query('DELETE FROM vault.changes WHERE account_id = $1', [accountId]),
+      { code: '42501' });
+    const privileges = await runtimePool.query("SELECT has_schema_privilege('vault', 'CREATE') AS write_schema");
+    assert.equal(privileges.rows[0].write_schema, false);
+  } finally {
+    try {
+      await runtimePool?.end();
+      if (migrated) await migrate(admin, 'down');
+      if (roleCreated) await admin.query('DROP ROLE "' + name + '"');
+    } finally {
+      await admin.end();
+    }
+  }
 });

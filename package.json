@@ -1,17 +1,21 @@
 {
   "name": "offline-records-vault",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24.9.0" },
   "scripts": {
     "start": "node src/server.mjs",
     "test": "node --test",
+    "test:browser": "playwright test",
+    "test:recovery": "node scripts/postgres-recovery-drill.mjs",
     "bench": "node scripts/benchmark.mjs",
     "db:migrate": "node src/postgres-admin.mjs migrate",
     "db:rollback": "node src/postgres-admin.mjs rollback",
+    "db:grant-runtime": "node src/postgres-admin.mjs grant-runtime",
     "device": "node src/postgres-admin.mjs device",
     "snapshot": "node src/sqlite-snapshot.mjs"
   },
-  "optionalDependencies": { "pg": "8.16.3" }
+  "optionalDependencies": { "pg": "8.16.3" },
+  "devDependencies": { "@playwright/test": "1.62.1" }
 }

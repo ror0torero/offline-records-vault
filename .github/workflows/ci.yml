@@ -44,5 +44,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: npm install --include=optional
+      - run: npm ci --include=optional
       - run: node --test test/postgres.test.mjs
+      - run: npx playwright install --with-deps chromium
+      - run: VAULT_BROWSER_DATABASE_URL="$VAULT_TEST_DATABASE_URL" npm run test:browser
