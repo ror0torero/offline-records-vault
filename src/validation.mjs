@@ -1,6 +1,7 @@
 import { fields } from '../public/domain.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const isUuid = (value) => typeof value === 'string' && uuid.test(value);
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasExactly = (value, keys) =>
   isObject(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));

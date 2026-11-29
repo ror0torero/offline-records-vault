@@ -1,6 +1,6 @@
 # Offline-First Records Sync & Recovery
 
-The first milestone is a local, sample-data workspace that demonstrates how two devices can edit a personal record offline, synchronize in either order, and review both values if they conflict. Devices can also create new metadata records while offline.
+The local browser demo shows how two devices can edit a personal record offline, synchronize in either order, and review both values if they conflict. Devices can also create new metadata records while offline. The PostgreSQL API adds separate accounts and revocable device credentials. The SQLite demo includes a verified snapshot and restore command.
 
 ## Run the demo
 
@@ -59,9 +59,45 @@ sequenceDiagram
 
 See the [OpenAPI specification](openapi.yaml) and [sync decision record](docs/adr-001-sync.md).
 
+## PostgreSQL API
+
+Use a dedicated PostgreSQL database. Set `VAULT_DATABASE_URL` in your environment to its connection URL and keep it out of Git. Install the database driver and provision two devices for the same account.
+
+```sh
+npm install --include=optional
+npm run db:migrate
+npm run device -- new-account "Device A"
+npm run device -- issue <account-id> "Device B"
+npm start
+```
+
+Issuance prints the account ID, device ID, and credential. Save the credential in a local secret store or terminal environment. The database retains only its SHA-256 digest. A credential expires after 30 days and can be revoked with `npm run device -- revoke <device-id>`. Server-side identity determines the account for the sync and history routes. The request never selects its account.
+
+For a quick API check in PowerShell, pass an issued credential through the `VAULT_DEVICE_TOKEN` environment variable.
+
+```powershell
+Invoke-RestMethod 'http://127.0.0.1:4173/api/sync?after=0' `
+  -Headers @{ Authorization = "Bearer $env:VAULT_DEVICE_TOKEN" }
+```
+
+Use the [OpenAPI specification](openapi.yaml) for write requests. The server binds to loopback. PostgreSQL mode is currently API-only. The browser demo still uses SQLite and sample data, and there is no automatic data migration between the two modes. The migration rollback removes the entire vault schema and its data. Use it with a disposable database during verification. See [ADR 002](docs/adr-002-account-scoping.md) for account boundaries and cursor ordering.
+
+## SQLite backup and restore drill
+
+The snapshot command takes a consistent SQLite backup, checks its integrity, and publishes a new file in an existing directory on a filesystem supporting hard links. It refuses to overwrite an existing file.
+
+```sh
+npm run snapshot -- data/vault.sqlite data/vault-backup.sqlite
+npm run snapshot -- data/vault-backup.sqlite data/vault-restored.sqlite
+```
+
+For a restore drill, start a separate demo on a fresh origin with `VAULT_DATABASE` set to the restored file and `VAULT_PORT` set to a different port. This keeps the drill independent of existing browser cursors and unsent changes. The tests verify that record history and idempotency receipts survive the restore. Live replacement of a database while existing clients hold a divergent cursor remains a separate recovery case.
+
 ## Verification
 
-Run `npm test` from the project directory to verify the domain logic, SQLite persistence, and HTTP API. The suite covers reconnect order, concurrent same-field edits, independent-field merges, stale conflict resolution, restart persistence, receipt replay, invalid ancestry, pagination, stale client responses, and input validation. CI runs the same suite.
+Run `npm test` from the project directory to verify the domain logic, SQLite persistence, recovery, and HTTP API. The suite covers reconnect order, concurrent edits, stale conflict resolution, restart persistence, receipt replay, invalid ancestry, pagination, input validation, and account scoping at the API boundary.
+
+The PostgreSQL suite requires `VAULT_TEST_DATABASE_URL` pointing to a **disposable empty database** and the PostgreSQL driver installed. The suite creates and rolls back the vault schema, and checks concurrent cursor publication, isolated records and receipts, and credential expiry and revocation. The CI workflow configures a disposable PostgreSQL 18 service for this test. The PostgreSQL service on the development machine requires credentials, so the live database test was skipped there.
 
 The browser smoke check used two tabs in simulated offline mode. It verified that a queued edit survives a reload, both versions appear after reconnecting, and the selected resolution reaches both devices.
 
@@ -71,6 +107,6 @@ The test timings are smoke checks. Record workload, client count, database size,
 
 This milestone runs on localhost and uses sample metadata. It prepares the following release milestones.
 
-1. **Database and identity.** Add PostgreSQL with commit-ordered change visibility, account isolation, device authorization, and migration and restore drills.
+1. **Database and identity.** Exercise the PostgreSQL path in CI, add OIDC-backed browser sessions, use least-privilege database roles, and run a PostgreSQL restore drill.
 2. **Attachments and recovery.** Add resumable object uploads, integrity checks before publication, version recovery, and asynchronous processing. Define retention and recovery targets before deploying.
 3. **Release validation.** Add localization, WCAG 2.1 AA verification with screen-reader and keyboard testing, low-bandwidth testing, a seeded container setup, staging rollback, trace and metric export, and reproducible load tests.

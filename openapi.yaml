@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: Offline Records Vault
-  version: 0.1.0
-  description: Loopback-only API for the sample records workspace.
+  version: 0.2.0
+  description: Loopback-only API. PostgreSQL mode requires a provisioned bearer credential on data routes. SQLite mode serves sample data without credentials.
 servers:
   - url: http://127.0.0.1:4173
 paths:
@@ -29,6 +29,7 @@ paths:
   /api/sync:
     get:
       summary: Read an ordered page of changes
+      security: [{ deviceCredential: [] }, {}]
       parameters:
         - name: after
           in: query
@@ -57,6 +58,8 @@ paths:
                         record: { $ref: '#/components/schemas/Record' }
         '400':
           $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '409':
           description: The cursor lies ahead of the server's history
           content:
@@ -66,6 +69,7 @@ paths:
           $ref: '#/components/responses/Error'
     post:
       summary: Apply an offline create or edit
+      security: [{ deviceCredential: [] }, {}]
       parameters:
         - name: Idempotency-Key
           in: header
@@ -90,6 +94,8 @@ paths:
                   sequence: { type: integer, minimum: 1 }
         '400':
           $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Error'
         '409':
@@ -106,6 +112,7 @@ paths:
   /api/records/{recordId}/history:
     get:
       summary: Read the most recent record versions, newest first
+      security: [{ deviceCredential: [] }, {}]
       parameters:
         - name: recordId
           in: path
@@ -126,10 +133,25 @@ paths:
                     sequence: { type: integer, minimum: 1 }
                     operation: { $ref: '#/components/schemas/Operation' }
                     record: { $ref: '#/components/schemas/Record' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/Error'
 components:
+  securitySchemes:
+    deviceCredential:
+      type: http
+      scheme: bearer
+      description: Opaque device credential issued by the vault administrator. Required in PostgreSQL mode.
   responses:
+    Unauthorized:
+      description: The PostgreSQL API requires a valid, unexpired device credential
+      headers:
+        WWW-Authenticate:
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     Error:
       description: Request could not be completed
       content:

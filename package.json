@@ -1,11 +1,16 @@
 {
   "name": "offline-records-vault",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24.9.0" },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test"
-  }
+    "test": "node --test",
+    "db:migrate": "node src/postgres-admin.mjs migrate",
+    "db:rollback": "node src/postgres-admin.mjs rollback",
+    "device": "node src/postgres-admin.mjs device",
+    "snapshot": "node src/sqlite-snapshot.mjs"
+  },
+  "optionalDependencies": { "pg": "8.16.3" }
 }
