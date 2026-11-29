@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3f5f1">
+  <title>Records Vault</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to records</a>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Records Vault home"><span class="brand-mark" aria-hidden="true"></span>Records Vault</a>
+    <span class="demo-label">Sample workspace</span>
+  </header>
+
+  <main id="main" class="workspace">
+    <div class="overview">
+      <div>
+        <h1>Your records</h1>
+        <p class="lede">Keep track of document details and renewal dates, even offline.</p>
+      </div>
+      <button id="new" class="primary" type="button">Add record</button>
+    </div>
+
+    <section class="connection" aria-label="Device and sync">
+      <nav class="device-picker" aria-label="Demo device">
+        <a id="device-a" href="/?device=a">Device A</a>
+        <a id="device-b" href="/?device=b">Device B</a>
+      </nav>
+      <p id="status" class="status" role="status">Opening vault…</p>
+      <div class="connection-actions">
+        <button id="offline" type="button" aria-pressed="false">Simulate offline</button>
+        <button id="sync" type="button">Sync now</button>
+      </div>
+    </section>
+    <p id="notification" class="notification" role="alert" hidden></p>
+
+    <div class="panels">
+      <section class="record-panel" aria-labelledby="record-heading">
+        <div class="panel-heading">
+          <h2 id="record-heading">Records</h2>
+          <span id="record-count" class="count" aria-label="Record count">0</span>
+        </div>
+        <ul id="records" class="record-list"></ul>
+        <p id="empty" class="empty" hidden>Add a record to get started.</p>
+      </section>
+
+      <section class="editor-panel" aria-labelledby="editor-heading">
+        <div class="panel-heading editor-heading">
+          <h2 id="editor-heading" tabindex="-1">Record details</h2>
+        </div>
+        <p id="editor-empty" class="empty">Select a record to view its details.</p>
+        <form id="editor" hidden>
+          <p id="stale" class="notice" hidden>Changes arrived from another device. Saving keeps any conflicting edits for review.</p>
+          <fieldset id="record-fields">
+            <legend class="sr-only">Record details</legend>
+            <label for="title">Title</label>
+            <input id="title" name="title" required maxlength="100" autocomplete="off">
+
+            <label for="notes">Notes</label>
+            <textarea id="notes" name="notes" rows="5" maxlength="1000"></textarea>
+
+            <label for="renewalDate">Renewal date <span class="optional">Optional</span></label>
+            <input id="renewalDate" name="renewalDate" type="date" min="1000-01-01" max="9999-12-31">
+          </fieldset>
+          <div id="conflicts" class="conflicts"></div>
+          <div class="editor-footer">
+            <button id="save" class="primary" type="submit">Save record</button>
+            <button id="cancel" type="button" hidden>Cancel</button>
+            <p id="saved" class="saved" role="status"></p>
+          </div>
+        </form>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

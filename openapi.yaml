@@ -1,0 +1,223 @@
+openapi: 3.1.0
+info:
+  title: Offline Records Vault
+  version: 0.1.0
+  description: Loopback-only API for the sample records workspace.
+servers:
+  - url: http://127.0.0.1:4173
+paths:
+  /health:
+    get:
+      summary: Process liveness
+      responses:
+        '200':
+          description: Process is serving requests
+          content:
+            application/json:
+              schema: { type: object, required: [status], properties: { status: { const: ok } } }
+  /ready:
+    get:
+      summary: Database readiness
+      responses:
+        '200':
+          description: The change feed can be read
+          content:
+            application/json:
+              schema: { type: object, required: [status], properties: { status: { const: ready } } }
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/sync:
+    get:
+      summary: Read an ordered page of changes
+      parameters:
+        - name: after
+          in: query
+          description: Last observed change sequence, or 0 for a fresh device
+          schema: { type: integer, minimum: 0, maximum: 9007199254740991, default: 0 }
+      responses:
+        '200':
+          description: Up to 100 committed changes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events, cursor, more]
+                properties:
+                  cursor: { type: integer, minimum: 0 }
+                  more: { type: boolean }
+                  events:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      required: [sequence, operationId, record]
+                      properties:
+                        sequence: { type: integer, minimum: 1 }
+                        operationId: { type: string, format: uuid }
+                        record: { $ref: '#/components/schemas/Record' }
+        '400':
+          $ref: '#/components/responses/Error'
+        '409':
+          description: The cursor lies ahead of the server's history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Apply an offline create or edit
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Same UUID as the operation id. Identical replays return the original receipt.
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Operation' }
+      responses:
+        '200':
+          description: Committed or previously recorded operation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [operationId, sequence]
+                properties:
+                  operationId: { type: string, format: uuid }
+                  sequence: { type: integer, minimum: 1 }
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          description: Conflicting key reuse, record state, or unknown observed version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/records/{recordId}/history:
+    get:
+      summary: Read the most recent record versions, newest first
+      parameters:
+        - name: recordId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Up to 50 historical snapshots
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 50
+                items:
+                  type: object
+                  required: [sequence, operation, record]
+                  properties:
+                    sequence: { type: integer, minimum: 1 }
+                    operation: { $ref: '#/components/schemas/Operation' }
+                    record: { $ref: '#/components/schemas/Record' }
+        '503':
+          $ref: '#/components/responses/Error'
+components:
+  responses:
+    Error:
+      description: Request could not be completed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+    Candidate:
+      type: object
+      required: [id, value]
+      properties:
+        id: { type: string, format: uuid }
+        value: { type: [string, 'null'] }
+    Record:
+      type: object
+      required: [id, fields]
+      properties:
+        id: { type: string, format: uuid }
+        fields:
+          type: object
+          required: [title, notes, renewalDate]
+          additionalProperties: false
+          properties:
+            title: { type: array, items: { $ref: '#/components/schemas/Candidate' } }
+            notes: { type: array, items: { $ref: '#/components/schemas/Candidate' } }
+            renewalDate: { type: array, items: { $ref: '#/components/schemas/Candidate' } }
+    Observed:
+      type: array
+      maxItems: 1000
+      uniqueItems: true
+      items: { type: string, format: uuid }
+    Operation:
+      type: object
+      additionalProperties: false
+      required: [id, recordId, kind, changes]
+      properties:
+        id: { type: string, format: uuid }
+        recordId: { type: string, format: uuid }
+        kind: { type: string, enum: [create, edit] }
+        changes:
+          type: object
+          minProperties: 1
+          additionalProperties: false
+          properties:
+            title:
+              type: object
+              required: [observed, value]
+              additionalProperties: false
+              properties:
+                observed: { $ref: '#/components/schemas/Observed' }
+                value: { type: string, minLength: 1, maxLength: 100 }
+            notes:
+              type: object
+              required: [observed, value]
+              additionalProperties: false
+              properties:
+                observed: { $ref: '#/components/schemas/Observed' }
+                value: { type: string, maxLength: 1000 }
+            renewalDate:
+              type: object
+              required: [observed, value]
+              additionalProperties: false
+              properties:
+                observed: { $ref: '#/components/schemas/Observed' }
+                value: { type: [string, 'null'], format: date }
+      allOf:
+        - if:
+            properties: { kind: { const: create } }
+          then:
+            properties:
+              changes:
+                required: [title, notes, renewalDate]
+                additionalProperties: true
+                properties:
+                  title: { properties: { observed: { maxItems: 0 } } }
+                  notes: { properties: { observed: { maxItems: 0 } } }
+                  renewalDate: { properties: { observed: { maxItems: 0 } } }
+        - if:
+            properties: { kind: { const: edit } }
+          then:
+            properties:
+              changes:
+                properties:
+                  title: { properties: { observed: { minItems: 1 } } }
+                  notes: { properties: { observed: { minItems: 1 } } }
+                  renewalDate: { properties: { observed: { minItems: 1 } } }
