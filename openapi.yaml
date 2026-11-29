@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: Offline Records Vault
-  version: 0.2.0
-  description: Loopback-only API. PostgreSQL mode requires a provisioned bearer credential on data routes. SQLite mode serves sample data without credentials.
+  version: 0.3.0
+  description: Loopback-only API. PostgreSQL mode requires a provisioned device credential or a bound browser session on data routes. SQLite mode serves sample data without credentials.
 servers:
   - url: http://127.0.0.1:4173
 paths:
@@ -29,7 +29,7 @@ paths:
   /api/sync:
     get:
       summary: Read an ordered page of changes
-      security: [{ deviceCredential: [] }, {}]
+      security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
       parameters:
         - name: after
           in: query
@@ -69,7 +69,7 @@ paths:
           $ref: '#/components/responses/Error'
     post:
       summary: Apply an offline create or edit
-      security: [{ deviceCredential: [] }, {}]
+      security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
       parameters:
         - name: Idempotency-Key
           in: header
@@ -112,7 +112,7 @@ paths:
   /api/records/{recordId}/history:
     get:
       summary: Read the most recent record versions, newest first
-      security: [{ deviceCredential: [] }, {}]
+      security: [{ deviceCredential: [] }, { browserCookie: [], tabBinding: [] }, {}]
       parameters:
         - name: recordId
           in: path
@@ -137,15 +137,76 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/Error'
+  /api/session:
+    get:
+      summary: Read the current browser session in PostgreSQL mode
+      security: [{ browserCookie: [] }]
+      responses:
+        '200':
+          $ref: '#/components/responses/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Exchange a device credential for a browser session in PostgreSQL mode
+      description: The browser must send a same-origin Origin header. A successful sign-in sets an HTTP-only cookie and invalidates its previous session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [credential]
+              additionalProperties: false
+              properties:
+                credential: { type: string, pattern: '^rv1_[A-Za-z0-9_-]{43}$' }
+      responses:
+        '201':
+          $ref: '#/components/responses/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+    delete:
+      summary: Close the browser session in PostgreSQL mode
+      description: The browser must send a same-origin Origin header.
+      security: [{ browserCookie: [], tabBinding: [] }]
+      responses:
+        '200':
+          description: Session revoked and cookie cleared
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
 components:
   securitySchemes:
     deviceCredential:
       type: http
       scheme: bearer
-      description: Opaque device credential issued by the vault administrator. Required in PostgreSQL mode.
+      description: Opaque device credential issued by the vault administrator.
+    browserCookie:
+      type: apiKey
+      in: cookie
+      name: vault_session
+    tabBinding:
+      type: apiKey
+      in: header
+      name: X-Vault-Session
+      description: Opaque session identifier returned by the browser session endpoint.
   responses:
+    Session:
+      description: The public metadata of the browser session
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id, accountId, deviceId, expiresAt]
+            properties:
+              id: { type: string, format: uuid }
+              accountId: { type: string, format: uuid }
+              deviceId: { type: string, format: uuid }
+              expiresAt: { type: string, format: date-time }
     Unauthorized:
-      description: The PostgreSQL API requires a valid, unexpired device credential
+      description: The PostgreSQL API requires a valid device credential or browser session
       headers:
         WWW-Authenticate:
           schema: { type: string }

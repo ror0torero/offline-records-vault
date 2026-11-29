@@ -1,15 +1,19 @@
 import { distinctValues, fields, projectRecords, valuesFor } from './domain.mjs';
 import { emptyDevice, openDeviceStore } from './device-store.mjs';
 import { SyncError, synchronize } from './sync.mjs';
+import { getSession, profileKey, sessionRequest, signIn } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
+const privateMode = document.querySelector('meta[name="vault-mode"]').content === 'private';
 const deviceName = new URL(location.href).searchParams.get('device') === 'b' ? 'b' : 'a';
-const profile = openDeviceStore(deviceName);
-const offlinePreference = 'simulate-offline-' + deviceName;
+const demoOfflinePreference = 'simulate-offline-' + deviceName;
 const labels = { title: 'title', notes: 'notes', renewalDate: 'renewal date' };
+const channel = privateMode && 'BroadcastChannel' in window ? new BroadcastChannel('records-vault-session') : null;
 
 let state = emptyDevice();
-let simulationOffline = sessionStorage.getItem(offlinePreference) === 'true';
+let simulationOffline = !privateMode && sessionStorage.getItem(demoOfflinePreference) === 'true';
+let active;
+let expiryTimer;
 let editor = null;
 let creating = false;
 let dirty = false;
@@ -36,6 +40,7 @@ function renderConnection() {
   $('offline').setAttribute('aria-pressed', String(simulationOffline));
   $('offline').textContent = simulationOffline ? 'Reconnect' : 'Simulate offline';
   $('sync').disabled = !isOnline() || running;
+  $('sign-out').disabled = !navigator.onLine;
   const pending = state.pending.length;
   if (!isOnline()) {
     setStatus(pending === 0 ? 'Offline · No changes waiting' : 'Offline · ' + pending + ' waiting to sync');
@@ -48,6 +53,59 @@ function renderConnection() {
   } else {
     setStatus(state.cursor ? 'Online · Up to date' : 'Online · Ready to sync');
   }
+}
+
+function showSignIn(message = '', focus = false) {
+  $('vault-content').hidden = true;
+  $('sign-in-panel').hidden = false;
+  showError(message);
+  if (focus) $('device-credential').focus();
+}
+
+function lock(message = '') {
+  clearTimeout(nextSync);
+  clearTimeout(expiryTimer);
+  const previous = active;
+  active = undefined;
+  previous?.controller?.abort();
+  if (previous) void previous.profile.close().catch(() => {});
+  openEditor(null);
+  state = emptyDevice();
+  renderList([]);
+  running = false;
+  retry = 0;
+  saving = false;
+  $('save').disabled = false;
+  simulationOffline = false;
+  $('device-credential').value = '';
+  showSignIn(message, Boolean(previous));
+}
+
+async function openWorkspace(session) {
+  const key = session ? profileKey(session.accountId, session.deviceId) : deviceName;
+  const controller = session ? new AbortController() : null;
+  const context = {
+    profile: openDeviceStore(key),
+    controller,
+    request: session ? sessionRequest(session.id, controller.signal) : undefined,
+  };
+  active = context;
+  const initial = await context.profile.read();
+  if (active !== context) return;
+  if (session) {
+    const remaining = new Date(session.expiresAt).getTime() - Date.now();
+    if (remaining <= 0) {
+      lock('The session expired. Sign in again.');
+      return;
+    }
+    expiryTimer = setTimeout(() => lock('The session expired. Saved edits stay on this device.'), remaining);
+  }
+  state = initial;
+  $('sign-in-panel').hidden = true;
+  $('vault-content').hidden = false;
+  render();
+  if (session) $('vault-title').focus();
+  void runSync();
 }
 
 function renderList(records) {
@@ -158,15 +216,18 @@ function render() {
 }
 
 async function saveOperation(recordId, kind, changes) {
-  if (saving) return;
+  const context = active;
+  if (!context || saving) return;
   saving = true;
   $('save').disabled = true;
   try {
     const operation = { id: crypto.randomUUID(), recordId, kind, changes };
-    state = await profile.update((current) => {
+    const savedState = await context.profile.update((current) => {
       current.pending.push({ operation });
       return current;
     });
+    if (active !== context) return;
+    state = savedState;
     const projected = projectRecords(state).find((record) => record.id === recordId);
     const focusWasInConflicts = $('conflicts').contains(document.activeElement);
     openEditor(projected);
@@ -175,10 +236,12 @@ async function saveOperation(recordId, kind, changes) {
     $('saved').textContent = 'Saved on this device.';
     void runSync();
   } catch {
-    showError('The change could not be saved on this device. Your editor still contains the draft.');
+    if (active === context) showError('The change could not be saved on this device. Your editor still contains the draft.');
   } finally {
-    saving = false;
-    $('save').disabled = false;
+    if (active === context) {
+      saving = false;
+      $('save').disabled = false;
+    }
   }
 }
 
@@ -230,6 +293,8 @@ $('cancel').addEventListener('click', () => {
 });
 
 async function runSync() {
+  const context = active;
+  if (!context) return;
   clearTimeout(nextSync);
   if (running || !isOnline()) {
     renderConnection();
@@ -239,11 +304,16 @@ async function runSync() {
   renderConnection();
   let delay = 15_000;
   try {
-    await synchronize(profile, { isOnline });
-    retry = 0;
-    showError();
+    await synchronize(context.profile, { isOnline: () => active === context && isOnline(), request: context.request });
+    if (active === context) {
+      retry = 0;
+      showError();
+    }
   } catch (error) {
-    if (error instanceof SyncError && !error.retryable) {
+    if (active !== context) return;
+    if (privateMode && error instanceof SyncError && error.status === 401) {
+      lock('The session ended or changed. Saved edits stay on this device.');
+    } else if (error instanceof SyncError && !error.retryable) {
       showError(error.message + ' Changes remain on this device.');
       delay = null;
     } else if (isOnline()) {
@@ -252,38 +322,92 @@ async function runSync() {
       delay = backoff / 2 + Math.random() * backoff / 2;
     }
   } finally {
-    try {
-      state = await profile.read();
-    } catch {
-      showError('This browser could not open the vault’s local storage.');
-      delay = null;
-    }
-    running = false;
-    render();
-    if (isOnline() && delay !== null) nextSync = setTimeout(() => void runSync(), delay);
+    if (active === context) await finishSync(context, delay);
   }
+}
+
+async function finishSync(context, delay) {
+  try {
+    const current = await context.profile.read();
+    if (active === context) state = current;
+  } catch {
+    if (active === context) showError('This browser could not open the vault’s local storage.');
+    delay = null;
+  }
+  if (active !== context) return;
+  running = false;
+  render();
+  if (isOnline() && delay !== null) nextSync = setTimeout(() => void runSync(), delay);
 }
 
 $('offline').addEventListener('click', () => {
   simulationOffline = !simulationOffline;
-  sessionStorage.setItem(offlinePreference, String(simulationOffline));
+  if (!privateMode) sessionStorage.setItem(demoOfflinePreference, String(simulationOffline));
   void runSync();
 });
 $('sync').addEventListener('click', () => void runSync());
 window.addEventListener('online', () => void runSync());
 window.addEventListener('offline', () => void runSync());
 
-try {
-  state = await profile.read();
-  render();
-  void runSync();
-} catch {
-  setStatus('Local storage unavailable');
-  showError('This browser could not open the vault’s local storage.');
+async function signInFromForm(event) {
+  event.preventDefault();
+  $('sign-in').disabled = true;
+  try {
+    const session = await signIn($('device-credential').value.trim());
+    channel?.postMessage('changed');
+    await openWorkspace(session);
+  } catch (error) {
+    lock(error instanceof SyncError && error.status === 401
+      ? 'The device credential is invalid or expired.' : 'The vault could not open. Check your connection and try again.');
+  } finally {
+    $('device-credential').value = '';
+    $('sign-in').disabled = false;
+  }
 }
 
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.mjs', { type: 'module' }).catch(() => {
-    showError('Offline reload is unavailable. Keep this page open when editing offline.');
+async function signOut() {
+  const context = active;
+  if (!context || saving || $('sign-out').disabled || !mayDiscardDraft()) return;
+  $('sign-out').disabled = true;
+  try {
+    await context.request('/api/session', { method: 'DELETE' });
+    channel?.postMessage('changed');
+    if (active === context) lock();
+  } catch (error) {
+    if (active !== context) return;
+    if (error instanceof SyncError && error.status === 401) lock('The session has already ended.');
+    else showError('Could not sign out. Check your connection and try again.');
+  } finally {
+    if (active === context) renderConnection();
+  }
+}
+
+if (privateMode) {
+  $('workspace-label').textContent = 'Private workspace';
+  $('device-a').parentElement.hidden = true;
+  $('sign-out').hidden = false;
+  $('sign-in-form').addEventListener('submit', (event) => void signInFromForm(event));
+  $('sign-out').addEventListener('click', () => void signOut());
+  channel?.addEventListener('message', () => {
+    if (active) lock('The session changed in another tab. Saved edits stay on this device.');
   });
+  window.addEventListener('pagehide', (event) => {
+    if (event.persisted && active) lock('Reload the page to resume the vault.');
+  });
+  try {
+    await openWorkspace(await getSession());
+  } catch (error) {
+    lock(error instanceof SyncError && error.status === 401 ? '' : 'Connect to the vault to sign in.');
+  }
+} else {
+  try {
+    await openWorkspace();
+  } catch {
+    showError('This browser could not open the vault’s local storage.');
+  }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.mjs', { type: 'module' }).catch(() => {
+      showError('Offline reload is unavailable. Keep this page open when editing offline.');
+    });
+  }
 }

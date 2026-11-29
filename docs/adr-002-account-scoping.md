@@ -14,4 +14,4 @@ A device may submit an operation multiple times, and multiple devices can sync i
 
 ## Trade-offs
 
-Serializing commits per account bounds write throughput for a busy account, which is acceptable for a personal vault and should be measured under sync bursts. Application-level account scoping is paired with account-qualified foreign keys. Production deployment still needs a least-privilege runtime role and stronger isolation controls. Provisioned credentials support an API client today. The browser needs its own authenticated session flow before serving private records.
+Serializing commits per account bounds write throughput for a busy account, which is acceptable for a personal vault and should be measured under sync bursts. Application-level account scoping is paired with account-qualified foreign keys. Production deployment still needs a least-privilege runtime role and stronger isolation controls. [ADR 003](adr-003-browser-sessions.md) describes how the browser exchanges the provisioned credential for a session.

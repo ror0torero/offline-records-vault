@@ -50,13 +50,19 @@ async function withTransaction(pool, run) {
 
 export async function migrate(pool, direction) {
   if (direction !== 'up' && direction !== 'down') throw new Error('Invalid migration direction.');
-  const sql = await readFile(new URL('../db/001_initial.' + direction + '.sql', import.meta.url), 'utf8');
+  const migrations = [['001_initial', 'vault.accounts'], ['002_browser_sessions', 'vault.browser_sessions']];
+  if (direction === 'down') migrations.reverse();
   return withTransaction(pool, async (client) => {
     await client.query('SELECT pg_advisory_xact_lock(294017607)');
-    const { rows: [{ schema }] } = await client.query("SELECT to_regclass('vault.accounts') AS schema");
-    if ((direction === 'up' && schema) || (direction === 'down' && !schema)) return false;
-    await client.query(sql);
-    return true;
+    let changed = false;
+    for (const [migration, table] of migrations) {
+      const { rows: [{ existing }] } = await client.query('SELECT to_regclass($1) AS existing', [table]);
+      if ((direction === 'up' && existing) || (direction === 'down' && !existing)) continue;
+      const sql = await readFile(new URL('../db/' + migration + '.' + direction + '.sql', import.meta.url), 'utf8');
+      await client.query(sql);
+      changed = true;
+    }
+    return changed;
   });
 }
 
@@ -171,8 +177,44 @@ export function createPostgresStore(pool) {
       `, [digest]);
       return device ?? null;
     },
+    async startBrowserSession({ id, digest, deviceDigest, previousDigest, duration }) {
+      return withTransaction(pool, async (client) => {
+        const { rows: [session] } = await client.query(`
+          WITH device AS (
+            SELECT id, account_id, expires_at FROM vault.devices
+            WHERE credential_digest = $3 AND revoked_at IS NULL AND expires_at > statement_timestamp()
+          ), created AS (
+            INSERT INTO vault.browser_sessions (id, device_id, token_digest, expires_at)
+            SELECT $1::uuid, id, $2::bytea,
+              LEAST(expires_at, statement_timestamp() + make_interval(secs => $4::double precision))
+            FROM device RETURNING id, device_id, expires_at
+          )
+          SELECT created.id, device.account_id AS "accountId", created.device_id AS "deviceId",
+            created.expires_at AS "expiresAt"
+          FROM created JOIN device ON device.id = created.device_id
+        `, [id, digest, deviceDigest, duration]);
+        if (!session) return null;
+        await client.query(`
+          DELETE FROM vault.browser_sessions WHERE token_digest = $1
+            OR (device_id = $2 AND expires_at <= statement_timestamp())
+        `, [previousDigest, session.deviceId]);
+        return session;
+      });
+    },
+    async findBrowserSession(digest) {
+      const { rows: [session] } = await pool.query(`
+        SELECT session.id, device.account_id AS "accountId", device.id AS "deviceId", session.expires_at AS "expiresAt"
+        FROM vault.browser_sessions AS session JOIN vault.devices AS device ON device.id = session.device_id
+        WHERE session.token_digest = $1 AND session.expires_at > statement_timestamp()
+          AND device.revoked_at IS NULL AND device.expires_at > statement_timestamp()
+      `, [digest]);
+      return session ?? null;
+    },
+    async endBrowserSession(digest) {
+      await pool.query('DELETE FROM vault.browser_sessions WHERE token_digest = $1', [digest]);
+    },
     async ready() {
-      await pool.query('SELECT head FROM vault.accounts LIMIT 1');
+      await pool.query('SELECT (SELECT head FROM vault.accounts LIMIT 1), (SELECT id FROM vault.browser_sessions LIMIT 1)');
     },
     close: () => pool.end(),
   };

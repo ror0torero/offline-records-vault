@@ -1,5 +1,5 @@
-const cacheName = 'vault-shell-v1';
-const shell = ['/', '/styles.css', '/app.mjs', '/domain.mjs', '/device-store.mjs', '/sync.mjs'];
+const cacheName = 'vault-shell-v2';
+const shell = ['/', '/styles.css', '/app.mjs', '/domain.mjs', '/device-store.mjs', '/sync.mjs', '/session.mjs'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(shell)).then(() => self.skipWaiting()));

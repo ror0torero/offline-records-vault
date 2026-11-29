@@ -28,6 +28,22 @@ test('PostgreSQL commits cursors in order and isolates accounts, receipts, and d
   await issueDevice(pool, { accountId: accountB, deviceId: deviceB, newAccount: true, label: 'B', digest: digestB });
   assert.deepEqual(await store.findDevice(digestA), { accountId: accountA, deviceId: deviceA });
   assert.deepEqual(await store.findDevice(digestB), { accountId: accountB, deviceId: deviceB });
+  const tokenA = credentialDigest(randomBytes(32));
+  const tokenB = credentialDigest(randomBytes(32));
+  const browserA = await store.startBrowserSession({ id: randomUUID(), digest: tokenA, deviceDigest: digestA,
+    previousDigest: null, duration: 3600 });
+  assert.deepEqual(await store.findBrowserSession(tokenA), browserA);
+  assert.equal(browserA.deviceId, deviceA);
+  const browserB = await store.startBrowserSession({ id: randomUUID(), digest: tokenB, deviceDigest: digestB,
+    previousDigest: tokenA, duration: 3600 });
+  assert.equal(browserB.accountId, accountB);
+  assert.equal(await store.findBrowserSession(tokenA), null);
+  assert.deepEqual(await store.findBrowserSession(tokenB), browserB);
+  await store.endBrowserSession(tokenB);
+  assert.equal(await store.findBrowserSession(tokenB), null);
+  const resumedA = await store.startBrowserSession({ id: randomUUID(), digest: tokenA, deviceDigest: digestA,
+    previousDigest: null, duration: 3600 });
+  assert.equal(resumedA.accountId, accountA);
 
   const a = store.forAccount(accountA);
   const b = store.forAccount(accountB);
@@ -79,9 +95,30 @@ test('PostgreSQL commits cursors in order and isolates accounts, receipts, and d
   assert.equal(await revokeDevice(pool, deviceA), true);
   assert.equal(await revokeDevice(pool, deviceA), false);
   assert.equal(await store.findDevice(digestA), null);
+  assert.equal(await store.findBrowserSession(tokenA), null);
 
   assert.equal(await migrate(pool, 'down'), true);
   assert.equal(await migrate(pool, 'down'), false);
   assert.equal(await migrate(pool, 'up'), true);
+  assert.equal(await migrate(pool, 'down'), true);
+});
+
+test('migration upgrades the previous PostgreSQL schema without changing existing accounts', {
+  skip: !connectionString && 'Set VAULT_TEST_DATABASE_URL to a disposable empty database.',
+}, async (t) => {
+  const { readFile } = await import('node:fs/promises');
+  const pool = await openPostgresPool(connectionString);
+  t.after(() => pool.end());
+  const { rows: [{ existing }] } = await pool.query("SELECT to_regnamespace('vault') AS existing");
+  assert.equal(existing, null, 'The upgrade test requires an empty database.');
+  const original = await readFile(new URL('../db/001_initial.up.sql', import.meta.url), 'utf8');
+  await pool.query(original);
+  const accountId = randomUUID();
+  await pool.query('INSERT INTO vault.accounts (id) VALUES ($1)', [accountId]);
+  const store = createPostgresStore(pool);
+  await assert.rejects(store.ready(), { code: '42P01' });
+  assert.equal(await migrate(pool, 'up'), true);
+  await store.ready();
+  assert.deepEqual(await store.forAccount(accountId).pull(0), { events: [], cursor: 0, more: false });
   assert.equal(await migrate(pool, 'down'), true);
 });

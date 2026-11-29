@@ -31,5 +31,5 @@ export function openDeviceStore(profile) {
     });
   }
 
-  return { read: () => access(), update: (mutate) => access(mutate) };
+  return { read: () => access(), update: (mutate) => access(mutate), close: async () => (await ready).close() };
 }

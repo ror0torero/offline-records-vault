@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f3f5f1">
+  <meta name="vault-mode" content="demo">
   <title>Records Vault</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.mjs"></script>
@@ -12,13 +13,24 @@
   <a class="skip-link" href="#main">Skip to records</a>
   <header class="topbar">
     <a class="brand" href="/" aria-label="Records Vault home"><span class="brand-mark" aria-hidden="true"></span>Records Vault</a>
-    <span class="demo-label">Sample workspace</span>
+    <span id="workspace-label" class="demo-label">Sample workspace</span>
   </header>
 
   <main id="main" class="workspace">
+    <p id="notification" class="notification" role="alert" hidden></p>
+    <section id="sign-in-panel" class="sign-in-panel" aria-labelledby="sign-in-title" hidden>
+      <h1 id="sign-in-title">Open your vault</h1>
+      <p class="lede">Enter the credential issued for this device.</p>
+      <form id="sign-in-form" autocomplete="off">
+        <label for="device-credential">Device credential</label>
+        <input id="device-credential" type="password" required maxlength="47" autocomplete="off" spellcheck="false">
+        <button id="sign-in" class="primary" type="submit">Sign in</button>
+      </form>
+    </section>
+    <div id="vault-content" hidden>
     <div class="overview">
       <div>
-        <h1>Your records</h1>
+        <h1 id="vault-title" tabindex="-1">Your records</h1>
         <p class="lede">Keep track of document details and renewal dates, even offline.</p>
       </div>
       <button id="new" class="primary" type="button">Add record</button>
@@ -33,9 +45,9 @@
       <div class="connection-actions">
         <button id="offline" type="button" aria-pressed="false">Simulate offline</button>
         <button id="sync" type="button">Sync now</button>
+        <button id="sign-out" type="button" hidden>Sign out</button>
       </div>
     </section>
-    <p id="notification" class="notification" role="alert" hidden></p>
 
     <div class="panels">
       <section class="record-panel" aria-labelledby="record-heading">
@@ -73,6 +85,7 @@
           </div>
         </form>
       </section>
+    </div>
     </div>
   </main>
 </body>

@@ -10,8 +10,10 @@ export class SyncError extends Error {
   }
 }
 
-async function request(path, options = {}) {
-  const response = await fetch(path, { ...options, signal: AbortSignal.timeout(8000), cache: 'no-store' });
+export async function fetchJson(path, options = {}) {
+  const timeout = AbortSignal.timeout(8000);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const response = await fetch(path, { ...options, signal, cache: 'no-store' });
   const payload = await response.json();
   if (!response.ok) throw new SyncError(response.status, payload.code, payload.message);
   return payload;
@@ -32,7 +34,7 @@ export function applyPage(state, page) {
   return state;
 }
 
-export async function synchronize(device, { isOnline = () => true } = {}) {
+export async function synchronize(device, { isOnline = () => true, request = fetchJson } = {}) {
   async function pull() {
     let more = true;
     while (more && isOnline()) {

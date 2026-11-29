@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { openStore } from './store.mjs';
 import { readDevice } from './authorization.mjs';
+import { endBrowserSession, getBrowserSession, startBrowserSession } from './browser-session.mjs';
 import { RequestError, isUuid, validateCursor, validateOperation } from './validation.mjs';
 
 const assets = new Map([
@@ -13,6 +14,7 @@ const assets = new Map([
   ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
   ['/domain.mjs', ['domain.mjs', 'text/javascript; charset=utf-8']],
   ['/sync.mjs', ['sync.mjs', 'text/javascript; charset=utf-8']],
+  ['/session.mjs', ['session.mjs', 'text/javascript; charset=utf-8']],
   ['/device-store.mjs', ['device-store.mjs', 'text/javascript; charset=utf-8']],
   ['/sw.mjs', ['sw.mjs', 'text/javascript; charset=utf-8']],
 ]);
@@ -57,6 +59,7 @@ function localHost(host) {
 }
 
 export function createVaultServer(store, { log = console.info, findDevice } = {}) {
+  const privateBrowser = Boolean(findDevice && store.findBrowserSession);
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (request, response) => {
     setHeaders(response);
     const method = request.method;
@@ -77,8 +80,18 @@ export function createVaultServer(store, { log = console.info, findDevice } = {}
         await store.ready();
         return json(response, 200, { status: 'ready' });
       }
+      if (privateBrowser && pathname === '/api/session') {
+        if (method === 'GET') return json(response, 200, await getBrowserSession(store, request));
+        if (method === 'POST') return json(response, 201, await startBrowserSession(store, request, response, origin, readJson));
+        if (method === 'DELETE') {
+          await endBrowserSession(store, request, response, origin);
+          return json(response, 200, { status: 'signed_out' });
+        }
+      }
       const scopedStore = pathname.startsWith('/api/') && findDevice
-        ? store.forAccount((await readDevice(request, response, findDevice)).accountId)
+        ? store.forAccount((privateBrowser && request.headers.authorization === undefined
+          ? await getBrowserSession(store, request, { bound: true })
+          : await readDevice(request, response, findDevice)).accountId)
         : store;
       if (method === 'GET' && pathname === '/api/sync') {
         return json(response, 200, await scopedStore.pull(validateCursor(url.searchParams.get('after'))));
@@ -92,8 +105,24 @@ export function createVaultServer(store, { log = console.info, findDevice } = {}
         return json(response, 200, await scopedStore.history(history[1]));
       }
 
-      const asset = assets.get(pathname);
+      if (method === 'GET' && pathname === '/' && privateBrowser) {
+        response.writeHead(302, { Location: '/private/', 'Cache-Control': 'no-store' });
+        return response.end();
+      }
+      const privateAsset = privateBrowser && pathname.startsWith('/private/');
+      const assetPath = privateAsset ? pathname.slice('/private'.length) : pathname;
+      const asset = assets.get(assetPath);
       if (method === 'GET' && asset) {
+        if (privateAsset && assetPath !== '/sw.mjs') {
+          let content = await readFile(new URL('../public/' + asset[0], import.meta.url), 'utf8');
+          if (assetPath === '/') {
+            content = content.replace('name="vault-mode" content="demo"', 'name="vault-mode" content="private"')
+              .replace('href="/styles.css"', 'href="/private/styles.css"')
+              .replace('src="/app.mjs"', 'src="/private/app.mjs"');
+          }
+          response.writeHead(200, { 'Content-Type': asset[1], 'Cache-Control': 'no-store' });
+          return response.end(content);
+        }
         if (findDevice) {
           if (pathname === '/') {
             response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });

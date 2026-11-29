@@ -34,6 +34,8 @@ h1, h2, h3, p { margin: 0; }
 .brand-mark { display: block; width: 1.15rem; height: .95rem; border: 2px solid var(--accent); border-top-width: .31rem; border-radius: .2rem; }
 .demo-label { color: var(--muted); font-size: .875rem; text-align: right; }
 .workspace { max-width: 70.5rem; margin: auto; padding: 2.8rem 1.25rem 3rem; }
+.sign-in-panel { max-width: 29rem; padding: 1.4rem; background: var(--surface); border: 1px solid var(--border); border-radius: .7rem; }
+.sign-in-panel form { padding: 1.15rem 0 0; }
 .overview { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.6rem; }
 h1 { font: 600 clamp(2.15rem, 4vw, 3.25rem)/1.12 Georgia, serif; letter-spacing: -.045em; }
 .lede { margin-top: .5rem; color: var(--muted); }

@@ -1,6 +1,6 @@
 # Offline-First Records Sync & Recovery
 
-The local browser demo shows how two devices can edit a personal record offline, synchronize in either order, and review both values if they conflict. Devices can also create new metadata records while offline. The PostgreSQL API adds separate accounts and revocable device credentials. The SQLite demo includes a verified snapshot and restore command.
+The local browser demo shows how two devices can edit a personal record offline, synchronize in either order, and review both values if they conflict. The PostgreSQL workspace adds browser sign-in, separate accounts, and revocable device credentials. The SQLite demo includes a verified snapshot and restore command.
 
 ## Run the demo
 
@@ -59,7 +59,7 @@ sequenceDiagram
 
 See the [OpenAPI specification](openapi.yaml) and [sync decision record](docs/adr-001-sync.md).
 
-## PostgreSQL API
+## Private workspace with PostgreSQL
 
 Use a dedicated PostgreSQL database. Set `VAULT_DATABASE_URL` in your environment to its connection URL and keep it out of Git. Install the database driver and provision two devices for the same account.
 
@@ -71,7 +71,9 @@ npm run device -- issue <account-id> "Device B"
 npm start
 ```
 
-Issuance prints the account ID, device ID, and credential. Save the credential in a local secret store or terminal environment. The database retains only its SHA-256 digest. A credential expires after 30 days and can be revoked with `npm run device -- revoke <device-id>`. Server-side identity determines the account for the sync and history routes. The request never selects its account.
+Issuance prints the account ID, device ID, and credential. Save the credential in a local secret store or terminal environment. The database retains only its SHA-256 digest. A credential expires after 30 days and can be revoked with `npm run device -- revoke <device-id>`. Open [the private workspace](http://127.0.0.1:4173/private/) and sign in with the credential. Use separate browser profiles to try simultaneous devices. Tabs in a single profile share a session and lock when it changes.
+
+An open private workspace can queue edits while offline. Reloading or reopening it requires an online session check. Sign-out keeps queued edits in the account and device’s browser storage, so they can sync after the same device signs in again. Local IndexedDB data remains accessible to the owner of that browser profile. Use a dedicated profile and synthetic records during development. See [ADR 003](docs/adr-003-browser-sessions.md) for session behavior and deployment requirements.
 
 For a quick API check in PowerShell, pass an issued credential through the `VAULT_DEVICE_TOKEN` environment variable.
 
@@ -80,7 +82,7 @@ Invoke-RestMethod 'http://127.0.0.1:4173/api/sync?after=0' `
   -Headers @{ Authorization = "Bearer $env:VAULT_DEVICE_TOKEN" }
 ```
 
-Use the [OpenAPI specification](openapi.yaml) for write requests. The server binds to loopback. PostgreSQL mode is currently API-only. The browser demo still uses SQLite and sample data, and there is no automatic data migration between the two modes. The migration rollback removes the entire vault schema and its data. Use it with a disposable database during verification. See [ADR 002](docs/adr-002-account-scoping.md) for account boundaries and cursor ordering.
+Use the [OpenAPI specification](openapi.yaml) for write requests. The server binds to loopback. The two modes have separate databases. The migration rollback removes the entire vault schema and its data. Use it with a disposable database during verification. See [ADR 002](docs/adr-002-account-scoping.md) for account boundaries and cursor ordering.
 
 ## SQLite backup and restore drill
 
@@ -99,7 +101,7 @@ Run `npm test` from the project directory to verify the domain logic, SQLite per
 
 The PostgreSQL suite requires `VAULT_TEST_DATABASE_URL` pointing to a **disposable empty database** and the PostgreSQL driver installed. The suite creates and rolls back the vault schema, and checks concurrent cursor publication, isolated records and receipts, and credential expiry and revocation. The CI workflow configures a disposable PostgreSQL 18 service for this test. The PostgreSQL service on the development machine requires credentials, so the live database test was skipped there.
 
-The browser smoke check used two tabs in simulated offline mode. It verified that a queued edit survives a reload, both versions appear after reconnecting, and the selected resolution reaches both devices.
+The demo browser smoke check verified that a queued edit survives a reload, both versions appear after reconnecting, and the selected resolution reaches both devices. The private browser smoke check used synthetic accounts with a SQLite-backed test fixture. An offline edit created in one account survived sign-out, remained hidden from the second account, and synced when the first device signed back in. The live PostgreSQL session store needs its own integration run.
 
 The test timings are smoke checks. Record workload, client count, database size, machine, and p95 sync latency when publishing a load benchmark.
 
