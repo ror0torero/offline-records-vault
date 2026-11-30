@@ -121,6 +121,7 @@ async function openWorkspace(session) {
     request: session ? sessionRequest(session.id, controller.signal) : undefined,
     historyVerified: false,
     historyBlocked: false,
+    syncRequested: false,
     uploading: false,
     exporting: false,
   };
@@ -332,11 +333,14 @@ async function runSync() {
   const context = active;
   if (!context) return;
   clearTimeout(nextSync);
-  if (!isOnline()) context.historyVerified = false;
-  if (running || !isOnline()) {
+  const online = isOnline();
+  if (!online) context.historyVerified = false;
+  if (running || !online) {
+    if (online) context.syncRequested = true;
     renderConnection();
     return;
   }
+  context.syncRequested = false;
   running = true;
   renderConnection();
   let delay = 15_000;
@@ -383,7 +387,10 @@ async function finishSync(context, delay) {
   render();
   if (context.historyVerified && !context.uploading) void runUploads(context);
   else void attachmentPanel.refresh();
-  if (isOnline() && delay !== null) nextSync = setTimeout(() => void runSync(), delay);
+  if (isOnline() && delay !== null) {
+    const wait = context.historyVerified && context.syncRequested ? 0 : delay;
+    nextSync = setTimeout(() => void runSync(), wait);
+  }
 }
 
 function uploadRequest(context) {

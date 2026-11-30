@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { translate } from '../public/language.mjs';
 import { credentialDigest } from '../src/authorization.mjs';
 import { createPostgresStore, issueDevice, migrate, openPostgresPool } from '../src/postgres-store.mjs';
 import { createVaultServer } from '../src/server.mjs';
@@ -54,6 +55,7 @@ test('two offline devices preserve edits, resume an attachment after reload, and
     await expect(page.getByText(/Waiting to upload/)).toBeVisible();
     await page.getByText('Recover local changes', { exact: true }).click();
     const exportButton = page.getByRole('button', { name: 'Export pending edits' });
+    await expect(exportButton).toHaveAccessibleDescription(/Keep it somewhere private/);
     const [editExport] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
     expect(editExport.suggestedFilename()).toMatch(/^vault-pending-edits-\d{4}-\d{2}-\d{2}\.json$/);
     const exported = JSON.parse(await readFile(await editExport.path(), 'utf8'));
@@ -64,6 +66,7 @@ test('two offline devices preserve edits, resume an attachment after reload, and
     expect(exported.records).toHaveLength(1);
     expect(exported.records[0].fields.notes.map(({ value }) => value)).toEqual(['Keep the paper copy']);
     await expect(exportButton).toBeFocused();
+    await expect(page.getByRole('status').and(page.locator('#export-status'))).toHaveText('Download requested.');
     const [localCopy] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('button', { name: 'Save local copy Warranty proof.txt' }).click(),
@@ -101,6 +104,9 @@ test('two offline devices preserve edits, resume an attachment after reload, and
     await page.setViewportSize({ width: 320, height: 780 });
     await page.getByLabel('Language').selectOption('hi');
     await expect(page.locator('html')).toHaveAttribute('lang', 'hi');
+    await expect(page.getByRole('region', { name: translate('Device and sync', {}, 'hi') })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: translate('Notes', {}, 'hi') })).toBeVisible();
+    await expect(page.getByRole('button', { name: translate('Sync now', {}, 'hi') })).toBeVisible();
     await expect(page.locator('#vault-title')).toHaveText('आपके रिकॉर्ड');
     await expect(page.getByRole('button', { name: 'Device warranty' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -248,6 +254,41 @@ test('a stalled attachment leaves record sync available and can retry without lo
     expect(hash(await readFile(await download.path()))).toBe(hash(contents));
   } finally {
     interruptChunk.resolve();
+    await stop(server);
+    store.close();
+  }
+});
+
+test('an edit saved during the final sync read is pushed before the next poll', async ({ page }) => {
+  const store = openStore(':memory:', { seed: true });
+  const server = createVaultServer(store);
+  const finalRead = Promise.withResolvers();
+  const releaseRead = Promise.withResolvers();
+  try {
+    await page.goto(await serve(server));
+    await expect(status(page)).toContainText('Up to date');
+    let reads = 0;
+    await page.route('**/api/sync?*', async (route) => {
+      if (++reads === 2) {
+        finalRead.resolve();
+        await releaseRead.promise;
+      }
+      await route.continue();
+    });
+    await page.getByRole('button', { name: 'Sync now' }).click();
+    await finalRead.promise;
+    const edited = 'Saved during the final read';
+    await note(page).fill(edited);
+    await page.getByRole('button', { name: 'Save record' }).click();
+    await expect(page.locator('#saved')).toHaveText('Saved on this device.');
+    expect(store.pull(0).cursor).toBe(1);
+
+    releaseRead.resolve();
+    await expect.poll(() => store.pull(1).events.map(({ record }) => record.fields.notes[0].value),
+      { timeout: 5_000 }).toEqual([edited]);
+    await expect(status(page)).toContainText('Up to date');
+  } finally {
+    releaseRead.resolve();
     await stop(server);
     store.close();
   }
