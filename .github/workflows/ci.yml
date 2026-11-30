@@ -10,6 +10,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - run: npm ci --no-audit
+      - run: git ls-files -z '*.mjs' | xargs -0 -n1 node --check
+      - run: npm audit --audit-level=high
       - run: npm test
   compose:
     runs-on: ubuntu-latest
@@ -48,3 +51,10 @@ jobs:
       - run: node --test test/postgres.test.mjs
       - run: npx playwright install --with-deps chromium
       - run: VAULT_BROWSER_DATABASE_URL="$VAULT_TEST_DATABASE_URL" npm run test:browser
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-failure
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7

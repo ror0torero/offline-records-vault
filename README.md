@@ -22,6 +22,8 @@ For a containerized demo, run `docker compose up --build --wait`. Open the same 
 
 The two device choices maintain separate IndexedDB state in the same browser. The application supports real disconnection after its first online load. The simulated mode only pauses the selected device's sync.
 
+The [reviewer walkthrough](docs/demo.md) shows offline edits, file recovery, and conflict resolution using synthetic data. It includes an isolated Docker Compose run and an accessibility walkthrough.
+
 Choose **हिन्दी** from **Language** for a Hindi interface. Saved records and queued changes stay on their device when the language changes. Record titles, notes, and file names are kept as entered.
 
 ### Recover a recent version
@@ -82,6 +84,7 @@ sequenceDiagram
 - **Deterministic conflicts.** Each field keeps its current candidate values. An edit supersedes the versions it observed. An unseen concurrent value stays available for review. Edits to independent fields merge naturally.
 - **Transactional idempotency.** The operation UUID identifies both the mutation and the receipt. Replaying the same canonical payload returns the prior sequence. Changing the payload under that UUID yields a conflict. Version validation, materialized records, and the change log commit together.
 - **Bounded reads.** Clients pull changes in pages of up to 100. History returns up to the latest 50 revisions for a record. The app retries transient errors with bounded exponential backoff and jitter.
+- **Sync during edits.** A save that arrives during an active sync schedules an immediate pass after the current successful pass. A transient failure keeps the retry backoff.
 - **Restored history checks.** Devices remember a digest for the history they have seen. The server checks that digest during reads and writes. If a restored database has different history at the same cursor, the vault pauses sync and keeps the local queue.
 
 See the [OpenAPI specification](openapi.yaml), [sync decision record](docs/adr-001-sync.md), and [restored history decision record](docs/adr-005-restored-history.md).
@@ -138,6 +141,8 @@ Run `npm ci`, then `npx playwright install chromium` and `npm run test:browser`.
 
 The keyboard test exercises the skip link, visible focus, record editing and saving, version history, and manual sync. The slow-network test verifies a 640 KiB attachment byte for byte in Chromium with 256 Kibit/s upload, 512 Kibit/s download, and 300 ms of emulated latency. Both the first upload chunk and the download must take more than eight seconds. The client gives upload chunks 15 seconds and downloads six minutes while ordinary API requests retain an eight-second deadline.
 
+To reproduce a sync race, the browser suite holds the final change-feed request open while saving an edit. It checks that the edit reaches the server before the normal polling interval. GitHub Actions checks module syntax and dependency advisories, and retains browser traces on failure.
+
 A separate browser test holds a chunk request open, checks that an unrelated record edit reaches the database, then interrupts the request. It retries the upload and verifies the downloaded bytes.
 
 The rollback test reconnects an in-progress upload to an older record history and verifies that the server refuses the chunk. It then reconnects to the intended database and verifies the completed file byte for byte.
@@ -152,12 +157,12 @@ Set `VAULT_DRILL_SOURCE_URL` and `VAULT_DRILL_TARGET_URL` to two separate **disp
 
 ### Performance and observability
 
-See the [benchmark workload and measured results](docs/benchmark.md). Run `npm run bench -- 32 30` to repeat the 32-client scenario. The local `/metrics` endpoint serves aggregate HTTP duration histograms grouped by operation and response class. It excludes record IDs, account IDs, file names, request contents, and credentials. Each response includes a request ID for correlating server errors.
+See the [benchmark workloads and measured results](docs/benchmark.md) for record-only SQLite and PostgreSQL with concurrent uploads and downloads. The local `/metrics` endpoint serves aggregate HTTP duration histograms grouped by operation and response class. It excludes record IDs, account IDs, file names, request contents, and credentials. Each response includes a request ID for correlating server errors.
 
 ## Release scope
 
-This release is a loopback development build with synthetic data.
+This release candidate runs a loopback demo with synthetic data. Complete the reviewer walkthrough, hosted CI, and the screen-reader pass before tagging the portfolio release.
 
-1. **Database and identity.** Run the CI workflow on a hosted branch and verify OIDC-backed browser sessions for a public deployment.
-2. **Attachments and recovery.** Measure attachment throughput with representative workloads. A larger deployment needs object storage, scheduled cleanup, and a recovery drill that covers the deployed storage.
-3. **Release validation.** Run the Docker Compose smoke job, test the localized UI with screen readers, and run staging and rollback drills.
+1. **Identity and storage.** A public deployment needs HTTPS, OIDC-backed sessions, and a policy for private data cached on devices.
+2. **Capacity and recovery.** A higher-volume deployment needs a representative staging load test. If attachments move to object storage, the deployment also needs scheduled cleanup and a recovery drill covering both stores.
+3. **Operations.** Run the staging deploy and rollback drills before accepting real user data.

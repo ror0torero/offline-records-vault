@@ -8,6 +8,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   use: {
     browserName: 'chromium',
+    trace: 'retain-on-failure',
     channel: process.env.VAULT_BROWSER_CHANNEL || undefined,
     launchOptions: process.env.VAULT_BROWSER_EXECUTABLE ? { executablePath: process.env.VAULT_BROWSER_EXECUTABLE } : {},
   },
