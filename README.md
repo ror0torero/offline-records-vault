@@ -161,7 +161,7 @@ See the [benchmark workloads and measured results](docs/benchmark.md) for record
 
 ## Release scope
 
-This release candidate runs a loopback demo with synthetic data. Complete the reviewer walkthrough, hosted CI, and the screen-reader pass before tagging the portfolio release.
+Version 1.0.0 is the portfolio release. The loopback demo uses synthetic data. The release candidate passed hosted CI, and a manual Windows Narrator spot check covered the Notes field, save confirmation, and export status in Edge. See the [reviewer walkthrough](docs/demo.md) for the check and its scope.
 
 1. **Identity and storage.** A public deployment needs HTTPS, OIDC-backed sessions, and a policy for private data cached on devices.
 2. **Capacity and recovery.** A higher-volume deployment needs a representative staging load test. If attachments move to object storage, the deployment also needs scheduled cleanup and a recovery drill covering both stores.

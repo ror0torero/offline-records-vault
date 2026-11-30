@@ -26,7 +26,9 @@ For a real disconnect, load the demo once online, then disable the network in br
 
 ## Accessibility status
 
-The browser suite checks keyboard operation, preservation of focus after saving and exporting, status-region semantics, English and Hindi accessible names, and reflow at 320 CSS pixels. Complete a pass with a screen reader and record the browser, screen-reader version, language, and observed results:
+The browser suite checks keyboard operation, preservation of focus after saving and exporting, status-region semantics, English and Hindi accessible names, and reflow at 320 CSS pixels.
+
+On 30 November 2026, the project owner confirmed that Windows Narrator in Microsoft Edge spoke the Notes label, save confirmation, and export status in the English demo. The manual check covered those three items. Use the following walkthrough for broader coverage.
 
 | Step | Expected spoken cues |
 |---|---|
@@ -36,7 +38,5 @@ The browser suite checks keyboard operation, preservation of focus after saving 
 | Open **Recover local changes** and export while offline | The export action has its own label and announces the download or empty-queue result. |
 | Resolve conflicting notes | Each action identifies which version it keeps. Focus moves to the record heading after the conflict controls disappear. |
 | Select Hindi and repeat the main actions | The interface labels are Hindi. The record's title, notes, and file names stay as entered. |
-
-The spoken-output walkthrough requires a screen reader such as Narrator. Its results are tracked separately from the browser assertions.
 
 To stop the separate Compose project, run `docker compose -p vault-review down` and remove the temporary shell setting with `Remove-Item Env:VAULT_HOST_PORT`.
