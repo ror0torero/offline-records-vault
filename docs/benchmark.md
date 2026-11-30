@@ -29,6 +29,24 @@ The runs used Linux x64, Node v24.22.3, and an AMD EPYC 9V45. End-of-run SQLite 
 
 The v0.8.0 runs used Windows x64, Node v24.22.1, and an Intel Core i5-1035G1. The p95 ranged from 78.50 to 92.15 ms at 16 clients and 144.38 to 207.37 ms at 32 clients. The server and clients shared one Node process.
 
+## PostgreSQL with concurrent attachments
+
+Set `VAULT_BENCH_DATABASE_URL` to a **disposable, empty local PostgreSQL database**. Its login must be able to create the vault schema. The runner refuses to start if the schema already exists. For each run it creates a fresh schema and removes it after verification.
+
+```sh
+npm run bench -- 16 20 4
+npm run bench -- 32 20 8
+```
+
+Each simulated client edits a different record in one shared account. The third argument sets how many concurrent transfers start alongside the editors. Each transfer uploads a 640 KiB file through the browser's resumable protocol, downloads it, and compares every byte. The recorder measures edit latency from submission through change-feed confirmation, and file latency from the first upload request through download verification. The edit rate uses the duration of the entire mixed workload.
+
+| Concurrent editors | Confirmed edits | Checked replays | Verified transfers | Edits per second | Edit p50 | Edit p95 | Edit p99 | Median transfer |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 320 | 16 | 4 | 63.8 | 208 ms | 586 ms | 993 ms | 1.77 s |
+| 32 | 640 | 32 | 8 | 61.4 | 441 ms | 1,146 ms | 1,723 ms | 3.03 s |
+
+The runs used PostgreSQL 18.6, Windows x64, Node v24.22.1, and an Intel Core i5-1035G1. At 32 editors, p95 ranged from 811 to 1,179 ms across the three runs. The client and API shared one Node.js process, and PostgreSQL ran in a separate process on the same PC.
+
 ## Measurement scope
 
-The benchmark covers metadata edits over loopback and uses the SQLite demo. Test PostgreSQL separately with a remote client, attachments, and realistic timing before setting a production latency objective.
+These are synthetic, loopback experiments. The SQLite tables measure metadata-only traffic. The PostgreSQL table measures a shared-account workload with attachments. Measure remote latency, larger data sets, and sustained mixed traffic before setting a production latency objective.
